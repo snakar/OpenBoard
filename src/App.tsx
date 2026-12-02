@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Clock, Link2Off } from 'lucide-react'
 import type { BoardNode } from './types/board'
 import { flushPendingSave, useBoardStore } from './store/boardStore'
 import { useUIStore } from './store/uiStore'
-import { useAuthStore } from './store/authStore'
+import { useAuthStore, type AuthUser } from './store/authStore'
 import {
   connectBoardRealtime,
   disconnectBoardRealtime,
 } from './services/realtimeService'
+import { resolveShareLinkToken } from './services/shareService'
 import { computeFitViewport } from './canvas/geometry'
 import { getHiddenMindmapNodeIds } from './mindmap/layout'
 import { InfiniteCanvas } from './canvas/InfiniteCanvas'
@@ -16,18 +18,36 @@ import { PropertyBar } from './components/PropertyBar'
 import { BottomControls } from './components/BottomControls'
 import { TemplateModal } from './components/TemplateModal'
 import { SaveTemplateModal } from './components/SaveTemplateModal'
+import { ShareModal } from './components/ShareModal'
+import { SharedOverviewModal } from './components/SharedOverviewModal'
 import { ShortcutsModal } from './components/ShortcutsModal'
 import { Toast } from './components/Toast'
 import { AuthGate } from './components/AuthGate'
 import { PdfViewerModal } from './pdf/PdfViewerModal'
 import { importMediaFiles } from './utils/fileImport'
+import { formatDateTimeDE } from './utils/dateFormat'
+
+type ShareGateStatus =
+  | { kind: 'none' }
+  | { kind: 'loading' }
+  | { kind: 'auth_required'; boardTitle: string }
+  | { kind: 'expired'; expiresAt: number | null }
+  | { kind: 'not_found' }
+  | { kind: 'ready' }
 
 export default function App() {
   const canvasContainerRef = useRef<HTMLDivElement>(null)
+  const [shareToken] = useState<string | null>(() =>
+    new URLSearchParams(window.location.search).get('share'),
+  )
+  const [shareGate, setShareGate] = useState<ShareGateStatus>(() =>
+    shareToken ? { kind: 'loading' } : { kind: 'none' },
+  )
 
   const initialized = useBoardStore((s) => s.initialized)
   const activeBoardId = useBoardStore((s) => s.document.meta.id)
   const initialize = useBoardStore((s) => s.initialize)
+  const loadSharedBoardDocument = useBoardStore((s) => s.loadSharedBoardDocument)
   const applyRemotePatch = useBoardStore((s) => s.applyRemotePatch)
 
   const authInitialized = useAuthStore((s) => s.initialized)
@@ -37,10 +57,18 @@ export default function App() {
   const initAuth = useAuthStore((s) => s.initAuth)
 
   const theme = useUIStore((s) => s.theme)
+  const readOnlyMode = useUIStore((s) => s.readOnlyMode)
+  const activeShareSession = useUIStore((s) => s.activeShareSession)
+  const setActiveShareSession = useUIStore((s) => s.setActiveShareSession)
   const setLastBoardId = useUIStore((s) => s.setLastBoardId)
 
-  const requiresLogin = cloudEnabled && !authUser && !localBypass
-  const canLoadWorkspace = authInitialized && !requiresLogin
+  const requiresLogin =
+    shareToken !== null
+      ? shareGate.kind === 'auth_required'
+      : cloudEnabled && !authUser && !localBypass
+
+  const canLoadNormalWorkspace =
+    shareToken === null && authInitialized && !requiresLogin
 
   // Apply Dark / Light mode class on <html>
   useEffect(() => {
@@ -94,9 +122,60 @@ export default function App() {
     useUIStore.getState().zoomAt(1, w / 2, h / 2)
   }, [])
 
-  // Initialize boards & templates once Auth gate is satisfied
+  // Resolve ?share=<token> link if present
   useEffect(() => {
-    if (!canLoadWorkspace) return
+    if (!shareToken || !authInitialized) return
+    let alive = true
+
+    void resolveShareLinkToken(shareToken).then((res) => {
+      if (!alive) return
+      if (res.status === 'expired') {
+        setActiveShareSession(null)
+        setShareGate({ kind: 'expired', expiresAt: res.expiresAt })
+        return
+      }
+      if (res.status === 'not_found') {
+        setActiveShareSession(null)
+        setShareGate({ kind: 'not_found' })
+        return
+      }
+      if (res.status === 'auth_required') {
+        setActiveShareSession(null)
+        setShareGate({ kind: 'auth_required', boardTitle: res.boardTitle })
+        return
+      }
+
+      setActiveShareSession({
+        token: shareToken,
+        boardId: res.boardId,
+        label: res.label,
+        accessLevel: res.accessLevel,
+        requireAuth: res.requireAuth,
+        expiresAt: res.expiresAt,
+      })
+      loadSharedBoardDocument(res.document)
+      setShareGate({ kind: 'ready' })
+      requestAnimationFrame(() => {
+        handleZoomToFit()
+      })
+    })
+
+    return () => {
+      alive = false
+    }
+  }, [
+    shareToken,
+    authInitialized,
+    authUser?.id,
+    setActiveShareSession,
+    loadSharedBoardDocument,
+    handleZoomToFit,
+  ])
+
+  // Initialize personal/team boards & templates when NOT in ?share= link mode
+  useEffect(() => {
+    if (!canLoadNormalWorkspace) return
+    setActiveShareSession(null)
     const urlBoardId = new URLSearchParams(window.location.search).get('board')
     const preferred = urlBoardId || useUIStore.getState().lastBoardId
 
@@ -106,13 +185,33 @@ export default function App() {
         handleZoomToFit()
       })
     })
-  }, [canLoadWorkspace, authUser?.id, initialize, setLastBoardId, handleZoomToFit])
+  }, [
+    canLoadNormalWorkspace,
+    authUser?.id,
+    initialize,
+    setActiveShareSession,
+    setLastBoardId,
+    handleZoomToFit,
+  ])
 
   // Keep ?board=<id> synced in URL and maintain Supabase Realtime collaboration channel
   useEffect(() => {
-    if (!initialized || !canLoadWorkspace) return
+    if (!initialized) return
 
-    if (cloudEnabled && authUser && !localBypass) {
+    if (activeShareSession && cloudEnabled) {
+      const realtimeUser: AuthUser = authUser ?? {
+        id: `guest_${activeShareSession.token.slice(0, 8)}`,
+        email: '',
+        name: activeShareSession.label || 'Gast',
+        color: '#0891b2',
+      }
+      connectBoardRealtime(activeShareSession.boardId, realtimeUser, applyRemotePatch)
+      return () => {
+        disconnectBoardRealtime()
+      }
+    }
+
+    if (canLoadNormalWorkspace && cloudEnabled && authUser && !localBypass) {
       const url = new URL(window.location.href)
       if (url.searchParams.get('board') !== activeBoardId) {
         url.searchParams.set('board', activeBoardId)
@@ -128,7 +227,8 @@ export default function App() {
     return undefined
   }, [
     initialized,
-    canLoadWorkspace,
+    activeShareSession,
+    canLoadNormalWorkspace,
     cloudEnabled,
     authUser,
     localBypass,
@@ -170,6 +270,14 @@ export default function App() {
           ui.closePdfModal()
           return
         }
+        if (ui.shareModalOpen) {
+          ui.setShareModalOpen(false)
+          return
+        }
+        if (ui.sharedOverviewOpen) {
+          ui.setSharedOverviewOpen(false)
+          return
+        }
         if (ui.templateModalOpen) {
           ui.setTemplateModalOpen(false)
           return
@@ -194,7 +302,24 @@ export default function App() {
       }
 
       if (isInputTarget(e.target)) return
-      if (ui.pdfModal || ui.templateModalOpen || ui.saveTemplateModalOpen) return
+      if (
+        ui.pdfModal ||
+        ui.templateModalOpen ||
+        ui.saveTemplateModalOpen ||
+        ui.shareModalOpen ||
+        ui.sharedOverviewOpen
+      ) {
+        return
+      }
+
+      // Allow Zoom to Fit even in read-only mode
+      if (e.shiftKey && (e.key === '!' || e.code === 'Digit1')) {
+        e.preventDefault()
+        handleZoomToFit()
+        return
+      }
+
+      if (ui.readOnlyMode) return
 
       const mod = e.ctrlKey || e.metaKey
       const key = e.key.toLowerCase()
@@ -298,12 +423,6 @@ export default function App() {
         }
       }
 
-      if (e.shiftKey && (e.key === '!' || e.code === 'Digit1')) {
-        e.preventDefault()
-        handleZoomToFit()
-        return
-      }
-
       if (!mod && !e.altKey) {
         if (key === 'v') ui.setActiveTool('select')
         else if (key === 'h') ui.setActiveTool('pan')
@@ -319,9 +438,17 @@ export default function App() {
     }
 
     const onPaste = (e: ClipboardEvent) => {
-      if (requiresLogin || isInputTarget(e.target)) return
       const ui = useUIStore.getState()
-      if (ui.pdfModal || ui.templateModalOpen || ui.saveTemplateModalOpen) return
+      if (requiresLogin || ui.readOnlyMode || isInputTarget(e.target)) return
+      if (
+        ui.pdfModal ||
+        ui.templateModalOpen ||
+        ui.saveTemplateModalOpen ||
+        ui.shareModalOpen ||
+        ui.sharedOverviewOpen
+      ) {
+        return
+      }
 
       const files: File[] = []
       if (e.clipboardData?.files && e.clipboardData.files.length > 0) {
@@ -374,16 +501,64 @@ export default function App() {
     }
   }, [requiresLogin, getViewportCenterWorld, handleZoomToFit])
 
-  if (!authInitialized) {
+  if (!authInitialized || shareGate.kind === 'loading') {
     return (
       <main className="flex h-screen w-screen items-center justify-center bg-(--ob-canvas-bg) text-sm text-(--ob-text-muted)">
-        OpenBoard wird initialisiert …
+        OpenBoard wird geladen …
+      </main>
+    )
+  }
+
+  if (shareGate.kind === 'expired' || shareGate.kind === 'not_found') {
+    const isExpired = shareGate.kind === 'expired'
+    return (
+      <main
+        className="flex h-screen w-screen items-center justify-center p-6"
+        style={{
+          backgroundColor: 'var(--ob-canvas-bg)',
+          backgroundImage:
+            'radial-gradient(circle, var(--ob-grid-dot) 1.2px, transparent 1.2px)',
+          backgroundSize: '24px 24px',
+        }}
+      >
+        <div className="ob-panel-lg ob-animate-in w-full max-w-md rounded-2xl p-7 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-red-500/12 text-red-500">
+            {isExpired ? <Clock className="h-6 w-6" /> : <Link2Off className="h-6 w-6" />}
+          </div>
+          <h1 className="mt-4 text-lg font-bold">
+            {isExpired ? 'Freigabe-Link abgelaufen' : 'Freigabe-Link ungültig'}
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-(--ob-text-secondary)">
+            {isExpired
+              ? shareGate.expiresAt
+                ? `Dieser Link war bis zum ${formatDateTimeDE(shareGate.expiresAt)} gültig und ist inzwischen abgelaufen.`
+                : 'Die Gültigkeitsdauer dieses Freigabe-Links ist abgelaufen.'
+              : 'Dieser Freigabe-Link wurde entfernt oder existiert nicht mehr.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              window.location.href = window.location.origin + window.location.pathname
+            }}
+            className="ob-btn ob-btn-primary mt-6 h-10 w-full rounded-xl text-sm font-semibold"
+          >
+            Zur OpenBoard-Startseite
+          </button>
+        </div>
       </main>
     )
   }
 
   if (requiresLogin) {
-    return <AuthGate />
+    return (
+      <AuthGate
+        notice={
+          shareGate.kind === 'auth_required'
+            ? `Für das geteilte Board „${shareGate.boardTitle}“ ist eine Anmeldung über Authentik SSO erforderlich.`
+            : undefined
+        }
+      />
+    )
   }
 
   return (
@@ -396,8 +571,12 @@ export default function App() {
         <>
           <InfiniteCanvas canvasContainerRef={canvasContainerRef} />
           <TopBar onZoomToFit={handleZoomToFit} />
-          <FloatingToolbar getViewportCenterWorld={getViewportCenterWorld} />
-          <PropertyBar />
+          {!readOnlyMode && (
+            <>
+              <FloatingToolbar getViewportCenterWorld={getViewportCenterWorld} />
+              <PropertyBar />
+            </>
+          )}
           <BottomControls
             onZoomToFit={handleZoomToFit}
             onZoomStep={handleZoomStep}
@@ -405,6 +584,8 @@ export default function App() {
           />
           <TemplateModal getViewportCenterWorld={getViewportCenterWorld} />
           <SaveTemplateModal />
+          <ShareModal />
+          <SharedOverviewModal onZoomToFit={handleZoomToFit} />
           <ShortcutsModal />
           <PdfViewerModal />
           <Toast />

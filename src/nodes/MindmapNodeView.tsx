@@ -24,6 +24,7 @@ export const MindmapNodeView = memo(function MindmapNodeView({
   const toggleMindmapCollapse = useBoardStore((s) => s.toggleMindmapCollapse)
   const setEditingNodeId = useUIStore((s) => s.setEditingNodeId)
   const selectNodes = useUIStore((s) => s.selectNodes)
+  const readOnlyMode = useUIStore((s) => s.readOnlyMode)
 
   const [draft, setDraft] = useState(node.text)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -156,19 +157,21 @@ export const MindmapNodeView = memo(function MindmapNodeView({
       )}
 
       {/* Quick "+" Child trigger on hover */}
-      <button
-        type="button"
-        title="Unterknoten hinzufügen (Tab)"
-        onMouseDown={(e) => e.stopPropagation()}
-        onClick={handleQuickAddChild}
-        className="ml-1.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full opacity-0 transition-all hover:scale-110 group-hover/node:opacity-100"
-        style={{
-          backgroundColor: isRoot ? 'rgba(255,255,255,0.2)' : colors.headerBg,
-          color: isRoot ? '#ffffff' : colors.accent,
-        }}
-      >
-        <Plus className="h-3.5 w-3.5" />
-      </button>
+      {!readOnlyMode && (
+        <button
+          type="button"
+          title="Unterknoten hinzufügen (Tab)"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={handleQuickAddChild}
+          className="ml-1.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full opacity-0 transition-all hover:scale-110 group-hover/node:opacity-100"
+          style={{
+            backgroundColor: isRoot ? 'rgba(255,255,255,0.2)' : colors.headerBg,
+            color: isRoot ? '#ffffff' : colors.accent,
+          }}
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+      )}
 
       {/* Collapse / Expand Pill Badge on right edge when node has children */}
       {childCount > 0 && (

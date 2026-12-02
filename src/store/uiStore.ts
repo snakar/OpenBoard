@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type {
+  ActiveShareSession,
   ClipboardData,
   EdgeId,
   NodeId,
@@ -86,8 +87,12 @@ interface UIStoreState {
   pdfModal: PdfModalState | null
   templateModalOpen: boolean
   saveTemplateModalOpen: boolean
+  shareModalOpen: boolean
+  sharedOverviewOpen: boolean
   boardMenuOpen: boolean
   shortcutsOpen: boolean
+  activeShareSession: ActiveShareSession | null
+  readOnlyMode: boolean
   toast: ToastMessage | null
 
   setViewport: (viewport: ViewportState) => void
@@ -110,8 +115,11 @@ interface UIStoreState {
   closePdfModal: () => void
   setTemplateModalOpen: (open: boolean) => void
   setSaveTemplateModalOpen: (open: boolean) => void
+  setShareModalOpen: (open: boolean) => void
+  setSharedOverviewOpen: (open: boolean) => void
   setBoardMenuOpen: (open: boolean) => void
   setShortcutsOpen: (open: boolean) => void
+  setActiveShareSession: (session: ActiveShareSession | null) => void
   showToast: (text: string, tone?: 'info' | 'success' | 'error') => void
 }
 
@@ -137,8 +145,12 @@ export const useUIStore = create<UIStoreState>((set, get) => ({
   pdfModal: null,
   templateModalOpen: false,
   saveTemplateModalOpen: false,
+  shareModalOpen: false,
+  sharedOverviewOpen: false,
   boardMenuOpen: false,
   shortcutsOpen: false,
+  activeShareSession: null,
+  readOnlyMode: false,
   toast: null,
 
   setViewport: (viewport) => set({ viewport }),
@@ -288,8 +300,15 @@ export const useUIStore = create<UIStoreState>((set, get) => ({
   closePdfModal: () => set({ pdfModal: null }),
   setTemplateModalOpen: (templateModalOpen) => set({ templateModalOpen }),
   setSaveTemplateModalOpen: (saveTemplateModalOpen) => set({ saveTemplateModalOpen }),
+  setShareModalOpen: (shareModalOpen) => set({ shareModalOpen }),
+  setSharedOverviewOpen: (sharedOverviewOpen) => set({ sharedOverviewOpen }),
   setBoardMenuOpen: (boardMenuOpen) => set({ boardMenuOpen }),
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
+  setActiveShareSession: (activeShareSession) =>
+    set({
+      activeShareSession,
+      readOnlyMode: activeShareSession?.accessLevel === 'view',
+    }),
 
   showToast: (text, tone = 'info') => {
     if (toastTimer !== null) {

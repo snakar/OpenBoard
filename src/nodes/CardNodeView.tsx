@@ -56,6 +56,7 @@ export const CardNodeView = memo(function CardNodeView({
   const setEditingNodeId = useUIStore((s) => s.setEditingNodeId)
   const cardEditorMode = useUIStore((s) => s.cardEditorMode)
   const setCardEditorMode = useUIStore((s) => s.setCardEditorMode)
+  const readOnlyMode = useUIStore((s) => s.readOnlyMode)
 
   const [draftTitle, setDraftTitle] = useState(node.title)
   const [draftContent, setDraftContent] = useState(node.content)
@@ -235,24 +236,26 @@ export const CardNodeView = memo(function CardNodeView({
                 {node.title || 'Ohne Titel'}
               </span>
             </div>
-            <button
-              type="button"
-              title="Karte bearbeiten (Doppelklick)"
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation()
-                setEditingNodeId(node.id)
-              }}
-              className="ob-btn h-6 w-6 opacity-0 transition-opacity group-hover/node:opacity-100"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-            </button>
+            {!readOnlyMode && (
+              <button
+                type="button"
+                title="Karte bearbeiten (Doppelklick)"
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setEditingNodeId(node.id)
+                }}
+                className="ob-btn h-6 w-6 opacity-0 transition-opacity group-hover/node:opacity-100"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            )}
           </>
         )}
       </div>
 
       {/* Card Body */}
-      {isEditing ? (
+      {isEditing && !readOnlyMode ? (
         cardEditorMode === 'visual' ? (
           <RichCardEditor
             key={`${node.id}:visual`}
@@ -348,9 +351,11 @@ export const CardNodeView = memo(function CardNodeView({
                       <input
                         type="checkbox"
                         checked={Boolean(props.checked)}
+                        disabled={readOnlyMode}
                         onMouseDown={(e) => e.stopPropagation()}
                         onClick={(e) => e.stopPropagation()}
                         onChange={(e) => {
+                          if (readOnlyMode) return
                           const container = scrollRef.current
                           if (!container) return
                           const boxes = Array.from(
@@ -372,7 +377,7 @@ export const CardNodeView = memo(function CardNodeView({
                             'Checkliste umschalten',
                           )
                         }}
-                        className="mt-1 h-3.5 w-3.5 shrink-0 cursor-pointer rounded accent-(--ob-accent)"
+                        className="mt-1 h-3.5 w-3.5 shrink-0 cursor-pointer rounded accent-(--ob-accent) disabled:cursor-default"
                       />
                     )
                   }

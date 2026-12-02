@@ -3,7 +3,11 @@ import { getAppConfig } from '../config/env'
 import { useAuthStore } from '../store/authStore'
 import { useUIStore } from '../store/uiStore'
 
-export function AuthGate() {
+interface AuthGateProps {
+  notice?: string
+}
+
+export function AuthGate({ notice }: AuthGateProps) {
   const cfg = getAppConfig()
   const loading = useAuthStore((s) => s.loading)
   const error = useAuthStore((s) => s.error)
@@ -66,8 +70,12 @@ export function AuthGate() {
         </div>
 
         <p className="mt-5 text-sm leading-relaxed text-(--ob-text-secondary)">
-          Melde dich über <strong>{cfg.oidcLabel}</strong> an, um auf deine Boards, Vorlagen,
-          PDFs und Live-Zusammenarbeit über Supabase zuzugreifen.
+          {notice || (
+            <>
+              Melde dich über <strong>{cfg.oidcLabel}</strong> an, um auf deine Boards,
+              Vorlagen, PDFs und Live-Zusammenarbeit über Supabase zuzugreifen.
+            </>
+          )}
         </p>
 
         {error && (

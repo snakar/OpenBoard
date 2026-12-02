@@ -11,10 +11,9 @@ Diese Anleitung richtet **OpenBoard** als Container in **Coolify** ein – inklu
 ## 1. Supabase in Coolify vorbereiten
 
 1. Deploye in Coolify den **Supabase**-Service (One-Click Service in Coolify) und vergib eine HTTPS-Domain, z. B. `https://supabase.deine-domain.de`.
-2. Öffne **Supabase Studio → SQL Editor** und führe das komplette Skript aus [001_openboard_schema.sql](../supabase/migrations/001_openboard_schema.sql) aus.
-   - Legt die Tabellen `public.boards` und `public.templates` inkl. RLS-Policies an.
-   - Legt den privaten Storage-Bucket `openboard-assets` (bis 50 MB pro Bild/PDF) inkl. Policies an.
-   - Aktiviert Realtime auf `public.boards`.
+2. Öffne **Supabase Studio → SQL Editor** und führe nacheinander diese beiden Skripte aus:
+   1. [001_openboard_schema.sql](../supabase/migrations/001_openboard_schema.sql) – Tabellen `public.boards`, `public.templates`, privater Storage-Bucket `openboard-assets` & Realtime.
+   2. [002_board_share_links.sql](../supabase/migrations/002_board_share_links.sql) – zeitlich begrenzte Linkfreigaben (festes Ablaufdatum, Widerruf, Lesen/Bearbeiten, Gast- oder Authentik-Links & Freigabe-Übersicht).
 3. Prüfe in den **Environment Variables** deines Supabase-Stacks in Coolify:
    ```env
    GOTRUE_SITE_URL=https://board.deine-domain.de

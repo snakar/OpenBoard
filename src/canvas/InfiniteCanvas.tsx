@@ -48,6 +48,7 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
   const gridSize = useUIStore((s) => s.gridSize)
   const showMiniMap = useUIStore((s) => s.showMiniMap)
   const theme = useUIStore((s) => s.theme)
+  const readOnlyMode = useUIStore((s) => s.readOnlyMode)
   const showToast = useUIStore((s) => s.showToast)
 
   const [spacePressed, setSpacePressed] = useState(false)
@@ -246,8 +247,8 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
     if (!container) return
     const rect = container.getBoundingClientRect()
 
-    // Middle mouse button or Pan tool or Spacebar -> pan canvas
-    if (e.button === 1 || activeTool === 'pan' || spacePressed) {
+    // Middle mouse button, Pan tool, Spacebar, or Read-Only mode -> pan canvas freely
+    if (e.button === 1 || activeTool === 'pan' || spacePressed || readOnlyMode) {
       e.preventDefault()
       startPanning(e.clientX, e.clientY)
       return
@@ -319,7 +320,7 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
 
   const handleNodeMouseDown = useCallback(
     (e: React.MouseEvent, node: BoardNode) => {
-      if (e.button === 1 || activeTool === 'pan' || spacePressed) {
+      if (e.button === 1 || activeTool === 'pan' || spacePressed || readOnlyMode) {
         return
       }
       e.stopPropagation()
@@ -451,6 +452,7 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
       editingNodeId,
       handleStartConnect,
       previewNodeUpdates,
+      readOnlyMode,
       selectNodes,
       setEditingNodeId,
       spacePressed,
@@ -460,23 +462,27 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
   const handleNodeDoubleClick = useCallback(
     (e: React.MouseEvent, node: BoardNode) => {
       e.stopPropagation()
-      if (node.type === 'card' || node.type === 'mindmap') {
-        selectNodes([node.id])
-        setEditingNodeId(node.id)
-      } else if (node.type === 'pdf') {
+      if (node.type === 'pdf') {
         openPdfModal({
           nodeId: node.id,
           assetId: node.assetId,
           title: node.title,
           initialPage: node.currentPage || 1,
         })
+        return
+      }
+      if (readOnlyMode) return
+      if (node.type === 'card' || node.type === 'mindmap') {
+        selectNodes([node.id])
+        setEditingNodeId(node.id)
       }
     },
-    [openPdfModal, selectNodes, setEditingNodeId],
+    [openPdfModal, readOnlyMode, selectNodes, setEditingNodeId],
   )
 
   const handleResizeStart = useCallback(
     (e: React.MouseEvent, node: BoardNode, handle: ResizeHandle) => {
+      if (readOnlyMode) return
       e.stopPropagation()
       const startX = e.clientX
       const startY = e.clientY
@@ -562,11 +568,12 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
       window.addEventListener('mousemove', onMove)
       window.addEventListener('mouseup', onUp)
     },
-    [commitNodeTransaction, previewNodeUpdates],
+    [commitNodeTransaction, previewNodeUpdates, readOnlyMode],
   )
 
   // Drag & Drop images / PDFs directly onto the board
   const handleDragOver = (e: React.DragEvent) => {
+    if (readOnlyMode) return
     if (e.dataTransfer.types.includes('Files')) {
       e.preventDefault()
       e.dataTransfer.dropEffect = 'copy'
@@ -582,6 +589,7 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault()
     setIsFileDragOver(false)
+    if (readOnlyMode) return
     const files = Array.from(e.dataTransfer.files)
     if (files.length === 0) return
     const container = canvasContainerRef.current

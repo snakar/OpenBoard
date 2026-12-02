@@ -3,7 +3,10 @@ import {
   BookmarkPlus,
   Check,
   ChevronDown,
+  Clock,
   Download,
+  Eye,
+  FolderKanban,
   HelpCircle,
   LayoutTemplate,
   Link2,
@@ -22,6 +25,7 @@ import { useUIStore } from '../store/uiStore'
 import { useAuthStore } from '../store/authStore'
 import { useRealtimeStore } from '../services/realtimeService'
 import { exportBoardToBundle, importBoardFromBundle } from '../store/persistence'
+import { formatDateTimeDE } from '../utils/dateFormat'
 
 interface TopBarProps {
   onZoomToFit: () => void
@@ -47,7 +51,6 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
   const createNewBoard = useBoardStore((s) => s.createNewBoard)
   const deleteBoard = useBoardStore((s) => s.deleteBoard)
   const loadImportedBoard = useBoardStore((s) => s.loadImportedBoard)
-  const toggleBoardShared = useBoardStore((s) => s.toggleBoardShared)
 
   const theme = useUIStore((s) => s.theme)
   const toggleTheme = useUIStore((s) => s.toggleTheme)
@@ -55,9 +58,13 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
   const setBoardMenuOpen = useUIStore((s) => s.setBoardMenuOpen)
   const setTemplateModalOpen = useUIStore((s) => s.setTemplateModalOpen)
   const setSaveTemplateModalOpen = useUIStore((s) => s.setSaveTemplateModalOpen)
+  const setShareModalOpen = useUIStore((s) => s.setShareModalOpen)
+  const setSharedOverviewOpen = useUIStore((s) => s.setSharedOverviewOpen)
   const setShortcutsOpen = useUIStore((s) => s.setShortcutsOpen)
   const setLastBoardId = useUIStore((s) => s.setLastBoardId)
   const clearSelection = useUIStore((s) => s.clearSelection)
+  const activeShareSession = useUIStore((s) => s.activeShareSession)
+  const readOnlyMode = useUIStore((s) => s.readOnlyMode)
   const showToast = useUIStore((s) => s.showToast)
 
   const authUser = useAuthStore((s) => s.user)
@@ -69,6 +76,7 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
   const collaborators = useRealtimeStore((s) => s.collaborators)
 
   const isCloudSession = Boolean(cloudEnabled && authUser && !localBypass)
+  const isExternalShareView = Boolean(activeShareSession)
 
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState(doc.meta.title)
@@ -78,20 +86,6 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
     setEditingTitle(false)
     if (titleDraft.trim() && titleDraft.trim() !== doc.meta.title) {
       renameBoard(titleDraft.trim())
-    }
-  }
-
-  const handleShareBoard = async () => {
-    try {
-      if (!doc.meta.isShared) {
-        await toggleBoardShared(true)
-      }
-      const shareUrl = new URL(window.location.href)
-      shareUrl.searchParams.set('board', doc.meta.id)
-      await navigator.clipboard.writeText(shareUrl.toString())
-      showToast('Live-Kollaborations-Link kopiert (für Authentik-Nutzer freigegeben)', 'success')
-    } catch {
-      showToast('Board für Team freigegeben – Link aus der Adresszeile kopierbar', 'info')
     }
   }
 
@@ -139,7 +133,7 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
 
   const statusText = saving
     ? 'Speichert …'
-    : isCloudSession
+    : isCloudSession || isExternalShareView
       ? realtimeConnected
         ? 'Cloud · Live'
         : 'Cloud gesichert'
@@ -176,7 +170,29 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
 
           <h1 className="sr-only">OpenBoard – {doc.meta.title}</h1>
 
-          {editingTitle ? (
+          {isExternalShareView ? (
+            <div className="flex items-center gap-2 px-2">
+              <span className="max-w-[200px] truncate text-xs font-semibold text-(--ob-text)">
+                {doc.meta.title}
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-(--ob-accent-soft) px-2 py-0.5 text-[10.5px] font-semibold text-(--ob-accent)">
+                {readOnlyMode ? (
+                  <>
+                    <Eye className="h-3 w-3" />
+                    Nur Lesen
+                  </>
+                ) : (
+                  'Geteilte Bearbeitung'
+                )}
+              </span>
+              {activeShareSession?.expiresAt && (
+                <span className="hidden items-center gap-1 text-[11px] text-(--ob-text-muted) lg:inline-flex">
+                  <Clock className="h-3 w-3" />
+                  bis {formatDateTimeDE(activeShareSession.expiresAt)}
+                </span>
+              )}
+            </div>
+          ) : editingTitle ? (
             <input
               type="text"
               value={titleDraft}
@@ -212,31 +228,34 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
             </button>
           )}
 
-          <div className="mx-0.5 h-4 w-px bg-(--ob-border)" />
-
-          <span
-            className="hidden items-center gap-1.5 px-1.5 text-[11px] text-(--ob-text-muted) md:inline-flex"
-            title={
-              isCloudSession
-                ? 'Synchronisiert über Supabase Postgres, Storage & Realtime'
-                : 'Automatisch lokal in IndexedDB gespeichert'
-            }
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                saving
-                  ? 'animate-pulse bg-amber-500'
-                  : isCloudSession && realtimeConnected
-                    ? 'bg-emerald-500'
-                    : 'bg-emerald-500/80'
-              }`}
-            />
-            {statusText}
-          </span>
+          {!readOnlyMode && (
+            <>
+              <div className="mx-0.5 h-4 w-px bg-(--ob-border)" />
+              <span
+                className="hidden items-center gap-1.5 px-1.5 text-[11px] text-(--ob-text-muted) md:inline-flex"
+                title={
+                  isCloudSession || isExternalShareView
+                    ? 'Synchronisiert über Supabase Postgres, Storage & Realtime'
+                    : 'Automatisch lokal in IndexedDB gespeichert'
+                }
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    saving
+                      ? 'animate-pulse bg-amber-500'
+                      : realtimeConnected
+                        ? 'bg-emerald-500'
+                        : 'bg-emerald-500/80'
+                  }`}
+                />
+                {statusText}
+              </span>
+            </>
+          )}
         </div>
 
         {/* Boards Dropdown Menu */}
-        {boardMenuOpen && (
+        {!isExternalShareView && boardMenuOpen && (
           <>
             <div
               className="fixed inset-0 z-10"
@@ -330,7 +349,7 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
                 })}
               </div>
 
-              <div className="mt-2 border-t border-(--ob-border) pt-1.5">
+              <div className="mt-2 space-y-0.5 border-t border-(--ob-border) pt-1.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -342,17 +361,30 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
                 >
                   Aktuelles Board umbenennen
                 </button>
+                {isCloudSession && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBoardMenuOpen(false)
+                      setSharedOverviewOpen(true)
+                    }}
+                    className="ob-btn w-full justify-start px-2 py-1.5 text-xs text-(--ob-accent)"
+                  >
+                    <FolderKanban className="h-3.5 w-3.5" />
+                    Alle meine geteilten Inhalte
+                  </button>
+                )}
               </div>
             </div>
           </>
         )}
       </div>
 
-      {/* Right: Collaborators, Share, Undo/Redo, Templates, JSON Export/Import, Theme, Auth */}
+      {/* Right: Collaborators, Share/Freigaben, Undo/Redo, Templates, JSON Export/Import, Theme, Auth */}
       <div className="pointer-events-auto flex items-center gap-2">
-        {/* Live Collaborators & Share Pill (when signed in via Authentik + Supabase) */}
-        {isCloudSession && (
-          <div className="ob-panel flex items-center gap-1.5 rounded-xl px-2 py-1.5">
+        {/* Live Collaborators + Share & Overview Controls */}
+        {(isCloudSession || collaborators.length > 0) && !isExternalShareView && (
+          <div className="ob-panel flex items-center gap-1 rounded-xl px-1.5 py-1.5">
             {collaborators.length > 0 && (
               <div className="flex items-center -space-x-1.5 pr-1">
                 {collaborators.slice(0, 4).map((peer) => (
@@ -373,101 +405,133 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
               </div>
             )}
 
-            <button
-              id="share-board-btn"
-              type="button"
-              onClick={() => void handleShareBoard()}
-              title={
-                doc.meta.isShared
-                  ? 'Für Team geteilt – klicken zum Kopieren des Live-Links'
-                  : 'Board für Live-Kollaboration im Team teilen'
-              }
-              className={`ob-btn h-7 px-2.5 text-xs ${
-                doc.meta.isShared ? 'ob-btn-active' : ''
-              }`}
-            >
-              <Link2 className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">
-                {doc.meta.isShared ? 'Geteilt' : 'Teilen'}
-              </span>
-            </button>
+            {isCloudSession && (
+              <>
+                <button
+                  id="share-board-btn"
+                  type="button"
+                  onClick={() => setShareModalOpen(true)}
+                  title="Board teilen & zeitlich begrenzte Freigabe-Links verwalten"
+                  className={`ob-btn h-7 px-2.5 text-xs ${
+                    doc.meta.isShared ? 'ob-btn-active' : ''
+                  }`}
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline">Teilen</span>
+                </button>
+                <button
+                  id="shared-overview-btn"
+                  type="button"
+                  onClick={() => setSharedOverviewOpen(true)}
+                  title="Übersicht über alle meine geteilten Inhalte & Links"
+                  className="ob-btn h-7 px-2.5 text-xs"
+                >
+                  <FolderKanban className="h-3.5 w-3.5 text-(--ob-accent)" />
+                  <span className="hidden lg:inline">Freigaben</span>
+                </button>
+              </>
+            )}
           </div>
         )}
 
         <div className="ob-panel flex items-center gap-1 rounded-xl px-1.5 py-1.5">
-          <button
-            id="undo-btn"
-            type="button"
-            className="ob-btn h-7 w-7"
-            title="Rückgängig (Strg+Z)"
-            disabled={pastCount === 0}
-            onClick={undo}
-          >
-            <Undo2 className="h-4 w-4" />
-          </button>
-          <button
-            id="redo-btn"
-            type="button"
-            className="ob-btn h-7 w-7"
-            title="Wiederherstellen (Strg+Shift+Z)"
-            disabled={futureCount === 0}
-            onClick={redo}
-          >
-            <Redo2 className="h-4 w-4" />
-          </button>
+          {!readOnlyMode && (
+            <>
+              <button
+                id="undo-btn"
+                type="button"
+                className="ob-btn h-7 w-7"
+                title="Rückgängig (Strg+Z)"
+                disabled={pastCount === 0}
+                onClick={undo}
+              >
+                <Undo2 className="h-4 w-4" />
+              </button>
+              <button
+                id="redo-btn"
+                type="button"
+                className="ob-btn h-7 w-7"
+                title="Wiederherstellen (Strg+Shift+Z)"
+                disabled={futureCount === 0}
+                onClick={redo}
+              >
+                <Redo2 className="h-4 w-4" />
+              </button>
 
-          <div className="mx-1 h-4 w-px bg-(--ob-border)" />
+              <div className="mx-1 h-4 w-px bg-(--ob-border)" />
 
-          <button
-            id="open-templates-btn"
-            type="button"
-            className="ob-btn h-7 px-2.5"
-            title="Vorlagen öffnen (T)"
-            onClick={() => setTemplateModalOpen(true)}
-          >
-            <LayoutTemplate className="h-4 w-4 text-(--ob-accent)" />
-            <span className="hidden sm:inline">Vorlagen</span>
-          </button>
+              <button
+                id="open-templates-btn"
+                type="button"
+                className="ob-btn h-7 px-2.5"
+                title="Vorlagen öffnen (T)"
+                onClick={() => setTemplateModalOpen(true)}
+              >
+                <LayoutTemplate className="h-4 w-4 text-(--ob-accent)" />
+                <span className="hidden sm:inline">Vorlagen</span>
+              </button>
 
-          <button
-            id="save-template-btn"
-            type="button"
-            className="ob-btn h-7 w-7"
-            title="Auswahl oder Board als Vorlage speichern"
-            onClick={() => setSaveTemplateModalOpen(true)}
-          >
-            <BookmarkPlus className="h-4 w-4" />
-          </button>
+              {!isExternalShareView && (
+                <button
+                  id="save-template-btn"
+                  type="button"
+                  className="ob-btn h-7 w-7"
+                  title="Auswahl oder Board als Vorlage speichern"
+                  onClick={() => setSaveTemplateModalOpen(true)}
+                >
+                  <BookmarkPlus className="h-4 w-4" />
+                </button>
+              )}
 
-          <div className="mx-1 h-4 w-px bg-(--ob-border)" />
+              <div className="mx-1 h-4 w-px bg-(--ob-border)" />
+            </>
+          )}
 
-          <button
-            id="export-json-btn"
-            type="button"
-            className="ob-btn h-7 w-7"
-            title="JSON-Backup exportieren"
-            onClick={() => void handleExportJson()}
-          >
-            <Download className="h-4 w-4" />
-          </button>
-          <button
-            id="import-json-btn"
-            type="button"
-            className="ob-btn h-7 w-7"
-            title="JSON-Backup importieren"
-            onClick={() => jsonInputRef.current?.click()}
-          >
-            <Upload className="h-4 w-4" />
-          </button>
-          <input
-            ref={jsonInputRef}
-            type="file"
-            accept=".json,application/json"
-            className="hidden"
-            onChange={(e) => void handleImportJson(e)}
-          />
+          {!isExternalShareView && (
+            <>
+              <button
+                id="export-json-btn"
+                type="button"
+                className="ob-btn h-7 w-7"
+                title="JSON-Backup exportieren"
+                onClick={() => void handleExportJson()}
+              >
+                <Download className="h-4 w-4" />
+              </button>
+              <button
+                id="import-json-btn"
+                type="button"
+                className="ob-btn h-7 w-7"
+                title="JSON-Backup importieren"
+                onClick={() => jsonInputRef.current?.click()}
+              >
+                <Upload className="h-4 w-4" />
+              </button>
+              <input
+                ref={jsonInputRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={(e) => void handleImportJson(e)}
+              />
+              <div className="mx-1 h-4 w-px bg-(--ob-border)" />
+            </>
+          )}
 
-          <div className="mx-1 h-4 w-px bg-(--ob-border)" />
+          {isExternalShareView && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.href = window.location.origin + window.location.pathname
+                }}
+                className="ob-btn ob-btn-primary h-7 px-2.5 text-xs"
+              >
+                Mein OpenBoard
+              </button>
+              <div className="mx-1 h-4 w-px bg-(--ob-border)" />
+            </>
+          )}
 
           <button
             id="theme-toggle-btn"

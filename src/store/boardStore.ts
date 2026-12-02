@@ -337,6 +337,8 @@ interface BoardStoreState {
   createNewBoard: (title?: string) => Promise<BoardId>
   deleteBoard: (boardId: BoardId) => Promise<BoardId | null>
   loadImportedBoard: (doc: BoardDocument) => Promise<void>
+  loadSharedBoardDocument: (doc: BoardDocument) => void
+  refreshBoardsList: () => Promise<void>
   renameBoard: (title: string) => void
 
   // Low-level patch commit (single Yjs / Supabase Realtime transaction boundary)
@@ -559,6 +561,31 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
         past: [],
         future: [],
         lastSavedAt: doc.meta.updatedAt,
+      })
+    },
+
+    loadSharedBoardDocument: (doc) => {
+      set({
+        initialized: true,
+        document: doc,
+        past: [],
+        future: [],
+        lastSavedAt: doc.meta.updatedAt,
+      })
+    },
+
+    refreshBoardsList: async () => {
+      const boards = await listBoardSummaries()
+      const current = get().document
+      const match = boards.find((b) => b.id === current.meta.id)
+      set({
+        boards,
+        document: match
+          ? {
+              ...current,
+              meta: { ...current.meta, isShared: match.isShared },
+            }
+          : current,
       })
     },
 

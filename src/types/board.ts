@@ -156,6 +156,41 @@ export interface RemoteCollaborator {
   lastSeen: number
 }
 
+export type ShareAccessLevel = 'view' | 'edit'
+
+export interface BoardShareLink {
+  id: string
+  token: string
+  boardId: BoardId
+  boardTitle?: string
+  ownerId: string
+  label: string
+  accessLevel: ShareAccessLevel
+  requireAuth: boolean
+  expiresAt: number | null // null = unbegrenzt gültig
+  createdAt: number
+  lastAccessedAt: number | null
+}
+
+export interface SharedTemplateSummary {
+  id: TemplateId
+  name: string
+  category: string
+  description: string
+  isShared: boolean
+  nodeCount: number
+  createdAt: number
+}
+
+export interface ActiveShareSession {
+  token: string
+  boardId: BoardId
+  label: string
+  accessLevel: ShareAccessLevel
+  requireAuth: boolean
+  expiresAt: number | null
+}
+
 export interface EmbeddedAsset {
   meta: BoardAssetMeta
   dataUrl: string

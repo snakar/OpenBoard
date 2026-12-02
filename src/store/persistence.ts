@@ -10,6 +10,8 @@ import type {
 } from '../types/board'
 import { createId } from '../utils/ids'
 import { useAuthStore } from './authStore'
+import { useUIStore } from './uiStore'
+import { saveSharedBoardByToken } from '../services/shareService'
 import {
   deleteCloudBoard,
   deleteCloudTemplate,
@@ -82,6 +84,14 @@ const objectUrlCache = new Map<AssetId, string>()
 const blobCache = new Map<AssetId, Blob>()
 
 export async function saveBoardDocument(doc: BoardDocument): Promise<void> {
+  const activeShare = useUIStore.getState().activeShareSession
+  if (activeShare) {
+    if (activeShare.accessLevel === 'edit') {
+      await saveSharedBoardByToken(activeShare.token, doc)
+    }
+    return
+  }
+
   const db = await getDB()
   await db.put('boards', doc)
 
@@ -183,7 +193,8 @@ export async function loadAssetBlob(id: AssetId): Promise<Blob | null> {
   }
 
   const cloudUserId = getActiveCloudUserId()
-  if (cloudUserId) {
+  const activeShare = useUIStore.getState().activeShareSession
+  if (cloudUserId || activeShare) {
     const cloudBlob = await downloadCloudAsset(id)
     if (cloudBlob) {
       blobCache.set(id, cloudBlob)
