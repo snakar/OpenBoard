@@ -47,41 +47,35 @@ Diese Anleitung richtet **OpenBoard** als Container in **Coolify** ein – inklu
    - **Client Secret**
    - **OpenID Configuration Issuer:** `https://auth.deine-domain.de/application/o/openboard/`
 
-### B. Authentik in Self-Hosted Supabase registrieren
+### B. Authentik einmalig in Self-Hosted Supabase registrieren (Custom OIDC)
 
-#### Variante 1 (Empfohlen – Supabase Auth ≥ v2.196 / Custom OIDC)
-Custom OIDC ist in neueren Self-Hosted Supabase-Releases standardmäßig aktiv (`GOTRUE_CUSTOM_OAUTH_ENABLED=true`). Registriere Authentik einmalig per Skript oder `curl`:
+Da Self-Hosted Supabase Studio noch kein eigenes UI-Formular für Custom OIDC besitzt, wird Authentik **einmalig per `curl`-Befehl** über die Supabase Auth Admin-API eingetragen. Custom OIDC ist ab **Supabase Auth `v2.196.0`** standardmäßig aktiviert (`GOTRUE_CUSTOM_OAUTH_ENABLED=true`).
+
+*(Falls dein Coolify-Supabase-Stack ein älteres `supabase/gotrue`-Image nutzt, ändere im Supabase-Compose-File unter `supabase-auth` das Image einfach auf `supabase/gotrue:v2.196.0` oder neuer und starte den Stack neu.)*
+
+Führe danach **einmalig** diesen Befehl aus (entweder lokal im Terminal oder im Coolify-Terminal):
 
 ```bash
-chmod +x scripts/register-authentik-oidc.sh
-
-SUPABASE_URL="https://supabase.deine-domain.de" \
-SUPABASE_SECRET_KEY="<dein-SUPABASE_SERVICE_ROLE_KEY>" \
-AUTHENTIK_ISSUER="https://auth.deine-domain.de/application/o/openboard/" \
-AUTHENTIK_CLIENT_ID="<deine-client-id>" \
-AUTHENTIK_CLIENT_SECRET="<dein-client-secret>" \
-./scripts/register-authentik-oidc.sh
+curl -X POST "https://supabase.deine-domain.de/auth/v1/admin/custom-providers" \
+  -H "apikey: <dein-SERVICE_ROLE_KEY>" \
+  -H "Authorization: Bearer <dein-SERVICE_ROLE_KEY>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "provider_type": "oidc",
+    "identifier": "custom:authentik",
+    "name": "Authentik SSO",
+    "client_id": "<deine-authentik-client-id>",
+    "client_secret": "<dein-authentik-client-secret>",
+    "issuer": "https://auth.deine-domain.de/application/o/openboard/",
+    "scopes": ["openid", "profile", "email"]
+  }'
 ```
+
+Alternativ liegt genau dieser Befehl fertig als Skript in [scripts/register-authentik-oidc.sh](../scripts/register-authentik-oidc.sh).
 
 Setze danach bei OpenBoard in Coolify:
 ```env
 OPENBOARD_OIDC_PROVIDER=custom:authentik
-```
-
-#### Variante 2 (Falls dein Coolify-Supabase ein älteres GoTrue-Image nutzt)
-In älteren GoTrue-Versionen ohne Custom-OIDC-API funktioniert Authentik direkt über den eingebauten generischen Keycloak-OIDC-Adapter. Ergänze dazu im `auth`-Service deines Supabase-Compose-Stacks in Coolify:
-
-```env
-GOTRUE_EXTERNAL_KEYCLOAK_ENABLED=true
-GOTRUE_EXTERNAL_KEYCLOAK_CLIENT_ID=<deine-client-id>
-GOTRUE_EXTERNAL_KEYCLOAK_SECRET=<dein-client-secret>
-GOTRUE_EXTERNAL_KEYCLOAK_URL=https://auth.deine-domain.de/application/o/openboard
-GOTRUE_EXTERNAL_KEYCLOAK_REDIRECT_URI=https://supabase.deine-domain.de/auth/v1/callback
-```
-
-Und setze bei OpenBoard in Coolify einfach:
-```env
-OPENBOARD_OIDC_PROVIDER=keycloak
 ```
 
 ---
