@@ -56,6 +56,17 @@ function mapSupabaseUser(user: User | null): AuthUser | null {
   }
 }
 
+function cleanOAuthParamsFromUrl() {
+  const url = new URL(window.location.href)
+  url.searchParams.delete('code')
+  url.searchParams.delete('state')
+  url.searchParams.delete('error')
+  url.searchParams.delete('error_code')
+  url.searchParams.delete('error_description')
+  url.hash = ''
+  window.history.replaceState({}, '', url.toString())
+}
+
 interface AuthStoreState {
   initialized: boolean
   loading: boolean
@@ -72,6 +83,7 @@ interface AuthStoreState {
 }
 
 let authSubscriptionAttached = false
+let initPromise: Promise<void> | null = null
 
 export const useAuthStore = create<AuthStoreState>((set) => ({
   initialized: false,
@@ -82,38 +94,22 @@ export const useAuthStore = create<AuthStoreState>((set) => ({
   error: null,
 
   initAuth: async () => {
-    const cfg = getAppConfig()
-    const supabase = getSupabaseClient()
+    if (initPromise) return initPromise
 
-    if (!cfg.isCloudConfigured || !supabase) {
-      set({
-        initialized: true,
-        loading: false,
-        cloudEnabled: false,
-        user: null,
-        error: null,
-      })
-      return
-    }
+    initPromise = (async () => {
+      const cfg = getAppConfig()
+      const supabase = getSupabaseClient()
 
-    // Surface OAuth callback errors from query/hash if Authentik/GoTrue returned one
-    const params = new URLSearchParams(window.location.search)
-    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''))
-    const oauthErr =
-      params.get('error_description') ||
-      hashParams.get('error_description') ||
-      params.get('error') ||
-      hashParams.get('error')
-
-    try {
-      const { data, error } = await supabase.auth.getSession()
-      set({
-        initialized: true,
-        loading: false,
-        cloudEnabled: true,
-        user: mapSupabaseUser(data.session?.user ?? null),
-        error: oauthErr || error?.message || null,
-      })
+      if (!cfg.isCloudConfigured || !supabase) {
+        set({
+          initialized: true,
+          loading: false,
+          cloudEnabled: false,
+          user: null,
+          error: null,
+        })
+        return
+      }
 
       if (!authSubscriptionAttached) {
         authSubscriptionAttached = true
@@ -121,22 +117,111 @@ export const useAuthStore = create<AuthStoreState>((set) => ({
           set({
             user: mapSupabaseUser(session?.user ?? null),
             loading: false,
-            error: null,
           })
         })
       }
-    } catch (err) {
-      set({
-        initialized: true,
-        loading: false,
-        cloudEnabled: true,
-        user: null,
-        error:
-          err instanceof Error
-            ? err.message
-            : 'Verbindung zu Supabase Auth fehlgeschlagen.',
-      })
-    }
+
+      const params = new URLSearchParams(window.location.search)
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+
+      const oauthErr =
+        params.get('error_description') ||
+        hashParams.get('error_description') ||
+        params.get('error') ||
+        hashParams.get('error')
+
+      const pkceCode = params.get('code')
+      const hashAccessToken = hashParams.get('access_token')
+      const hashRefreshToken = hashParams.get('refresh_token')
+
+      try {
+        if (oauthErr) {
+          cleanOAuthParamsFromUrl()
+          set({
+            initialized: true,
+            loading: false,
+            cloudEnabled: true,
+            user: null,
+            error: `OIDC-Fehler: ${oauthErr}`,
+          })
+          return
+        }
+
+        // 1. Explicit PKCE code exchange (?code=...)
+        if (pkceCode) {
+          const { data, error } = await supabase.auth.exchangeCodeForSession(pkceCode)
+          cleanOAuthParamsFromUrl()
+          if (error) {
+            set({
+              initialized: true,
+              loading: false,
+              cloudEnabled: true,
+              user: null,
+              error: `Token-Austausch fehlgeschlagen: ${error.message}`,
+            })
+            return
+          }
+          set({
+            initialized: true,
+            loading: false,
+            cloudEnabled: true,
+            user: mapSupabaseUser(data.session?.user ?? null),
+            error: null,
+          })
+          return
+        }
+
+        // 2. Fallback for implicit hash tokens (#access_token=...)
+        if (hashAccessToken && hashRefreshToken) {
+          const { data, error } = await supabase.auth.setSession({
+            access_token: hashAccessToken,
+            refresh_token: hashRefreshToken,
+          })
+          cleanOAuthParamsFromUrl()
+          if (error) {
+            set({
+              initialized: true,
+              loading: false,
+              cloudEnabled: true,
+              user: null,
+              error: `Session konnte nicht übernommen werden: ${error.message}`,
+            })
+            return
+          }
+          set({
+            initialized: true,
+            loading: false,
+            cloudEnabled: true,
+            user: mapSupabaseUser(data.session?.user ?? null),
+            error: null,
+          })
+          return
+        }
+
+        // 3. Restore existing persisted session
+        const { data, error } = await supabase.auth.getSession()
+        set({
+          initialized: true,
+          loading: false,
+          cloudEnabled: true,
+          user: mapSupabaseUser(data.session?.user ?? null),
+          error: error?.message ?? null,
+        })
+      } catch (err) {
+        set({
+          initialized: true,
+          loading: false,
+          cloudEnabled: true,
+          user: null,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Verbindung zu Supabase Auth fehlgeschlagen.',
+        })
+      }
+    })()
+
+    return initPromise
   },
 
   signInWithOidc: async () => {
@@ -146,12 +231,13 @@ export const useAuthStore = create<AuthStoreState>((set) => ({
 
     set({ loading: true, error: null })
 
-    // Preserve ?board=<id> across OIDC redirect, strip stale OAuth error params
     const url = new URL(window.location.href)
     url.hash = ''
     url.searchParams.delete('error')
+    url.searchParams.delete('error_code')
     url.searchParams.delete('error_description')
     url.searchParams.delete('code')
+    url.searchParams.delete('state')
 
     const { error } = await supabase.auth.signInWithOAuth({
       provider: cfg.oidcProvider as Provider,

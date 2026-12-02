@@ -17,11 +17,11 @@ Diese Anleitung richtet **OpenBoard** als Container in **Coolify** ein – inklu
    - Aktiviert Realtime auf `public.boards`.
 3. Prüfe in den **Environment Variables** deines Supabase-Stacks in Coolify:
    ```env
-   SITE_URL=https://board.deine-domain.de
-   API_EXTERNAL_URL=https://supabase.deine-domain.de
+   GOTRUE_SITE_URL=https://board.deine-domain.de
+   API_EXTERNAL_URL=https://supabase.deine-domain.de/auth/v1
    ADDITIONAL_REDIRECT_URLS=https://board.deine-domain.de,https://board.deine-domain.de/**
    ```
-   *(Nach Änderung der Auth-Variablen den Supabase-Auth-Container in Coolify kurz neu starten.)*
+   *(Nach Änderung der Auth-Variablen den Supabase-Service in Coolify kurz neu starten.)*
 
 ---
 

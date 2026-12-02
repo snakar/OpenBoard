@@ -13,7 +13,9 @@ export function getSupabaseClient(): SupabaseClient | null {
         flowType: 'pkce',
         autoRefreshToken: true,
         persistSession: true,
-        detectSessionInUrl: true,
+        // Handled explicitly in authStore.initAuth() so PKCE / callback errors
+        // are always surfaced cleanly and never swallowed into a silent login loop.
+        detectSessionInUrl: false,
       },
       realtime: {
         params: {
