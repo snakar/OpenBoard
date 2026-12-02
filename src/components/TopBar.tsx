@@ -136,7 +136,7 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
     : isCloudSession || isExternalShareView
       ? realtimeConnected
         ? 'Cloud · Live'
-        : 'Cloud gesichert'
+        : 'Cloud · Sync'
       : 'Lokal gesichert'
 
   return (
@@ -383,10 +383,10 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
       {/* Right: Collaborators, Share/Freigaben, Undo/Redo, Templates, JSON Export/Import, Theme, Auth */}
       <div className="pointer-events-auto flex items-center gap-2">
         {/* Live Collaborators + Share & Overview Controls */}
-        {(isCloudSession || collaborators.length > 0) && !isExternalShareView && (
+        {((isCloudSession && !isExternalShareView) || collaborators.length > 0) && (
           <div className="ob-panel flex items-center gap-1 rounded-xl px-1.5 py-1.5">
             {collaborators.length > 0 && (
-              <div className="flex items-center -space-x-1.5 pr-1">
+              <div className="flex items-center -space-x-1.5 px-0.5">
                 {collaborators.slice(0, 4).map((peer) => (
                   <span
                     key={peer.clientId}
@@ -405,7 +405,7 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
               </div>
             )}
 
-            {isCloudSession && (
+            {isCloudSession && !isExternalShareView && (
               <>
                 <button
                   id="share-board-btn"

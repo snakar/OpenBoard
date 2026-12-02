@@ -21,6 +21,7 @@ import {
 } from '../utils/markdownChecklist'
 import { useBoardStore } from '../store/boardStore'
 import { useUIStore, type CardEditorMode } from '../store/uiStore'
+import { broadcastLiveNodeDraft } from '../services/realtimeService'
 import { RichCardEditor } from '../components/RichCardEditor'
 
 interface CardNodeViewProps {
@@ -87,12 +88,27 @@ export const CardNodeView = memo(function CardNodeView({
   const handleTitleChange = (next: string) => {
     draftRef.current.title = next
     setDraftTitle(next)
+    broadcastLiveNodeDraft({
+      ...node,
+      title: next,
+      content: draftRef.current.content,
+      updatedAt: Date.now(),
+    })
   }
 
-  const handleContentChange = useCallback((next: string) => {
-    draftRef.current.content = next
-    setDraftContent(next)
-  }, [])
+  const handleContentChange = useCallback(
+    (next: string) => {
+      draftRef.current.content = next
+      setDraftContent(next)
+      broadcastLiveNodeDraft({
+        ...node,
+        title: draftRef.current.title,
+        content: next,
+        updatedAt: Date.now(),
+      })
+    },
+    [node],
+  )
 
   const commitDraft = useCallback(() => {
     saveDraftIfChanged()

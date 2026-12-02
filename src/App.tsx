@@ -7,8 +7,11 @@ import { useAuthStore, type AuthUser } from './store/authStore'
 import {
   connectBoardRealtime,
   disconnectBoardRealtime,
+  getRealtimeClientId,
+  useRealtimeStore,
 } from './services/realtimeService'
 import { resolveShareLinkToken } from './services/shareService'
+import { fetchCloudBoard } from './services/supabaseStorage'
 import { computeFitViewport } from './canvas/geometry'
 import { getHiddenMindmapNodeIds } from './mindmap/layout'
 import { InfiniteCanvas } from './canvas/InfiniteCanvas'
@@ -26,6 +29,16 @@ import { AuthGate } from './components/AuthGate'
 import { PdfViewerModal } from './pdf/PdfViewerModal'
 import { importMediaFiles } from './utils/fileImport'
 import { formatDateTimeDE } from './utils/dateFormat'
+
+const GUEST_COLORS = ['#0891b2', '#7c3aed', '#059669', '#d97706', '#e11d48', '#2563eb']
+
+function pickGuestColor(seed: string): string {
+  let hash = 0
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) | 0
+  }
+  return GUEST_COLORS[Math.abs(hash) % GUEST_COLORS.length]
+}
 
 type ShareGateStatus =
   | { kind: 'none' }
@@ -49,12 +62,15 @@ export default function App() {
   const initialize = useBoardStore((s) => s.initialize)
   const loadSharedBoardDocument = useBoardStore((s) => s.loadSharedBoardDocument)
   const applyRemotePatch = useBoardStore((s) => s.applyRemotePatch)
+  const mergeRemoteDocument = useBoardStore((s) => s.mergeRemoteDocument)
 
   const authInitialized = useAuthStore((s) => s.initialized)
   const cloudEnabled = useAuthStore((s) => s.cloudEnabled)
   const localBypass = useAuthStore((s) => s.localBypass)
   const authUser = useAuthStore((s) => s.user)
   const initAuth = useAuthStore((s) => s.initAuth)
+
+  const realtimeConnected = useRealtimeStore((s) => s.connected)
 
   const theme = useUIStore((s) => s.theme)
   const readOnlyMode = useUIStore((s) => s.readOnlyMode)
@@ -121,6 +137,38 @@ export default function App() {
     const h = el?.clientHeight ?? window.innerHeight
     useUIStore.getState().zoomAt(1, w / 2, h / 2)
   }, [])
+
+  // Pull latest cloud state and merge cleanly (used on connect/reconnect & fallback sync)
+  const syncLatestFromCloud = useCallback(async () => {
+    if (!cloudEnabled || useBoardStore.getState().saving) return
+    const share = useUIStore.getState().activeShareSession
+    if (share) {
+      const res = await resolveShareLinkToken(share.token)
+      if (res.status === 'expired') {
+        setActiveShareSession(null)
+        setShareGate({ kind: 'expired', expiresAt: res.expiresAt })
+        return
+      }
+      if (res.status === 'not_found') {
+        setActiveShareSession(null)
+        setShareGate({ kind: 'not_found' })
+        return
+      }
+      if (res.status === 'ok') {
+        mergeRemoteDocument(res.document)
+      }
+      return
+    }
+
+    const auth = useAuthStore.getState()
+    if (!auth.user || auth.localBypass) return
+    const boardId = useBoardStore.getState().document.meta.id
+    if (!boardId) return
+    const latest = await fetchCloudBoard(boardId)
+    if (latest) {
+      mergeRemoteDocument(latest)
+    }
+  }, [cloudEnabled, mergeRemoteDocument, setActiveShareSession])
 
   // Resolve ?share=<token> link if present
   useEffect(() => {
@@ -194,18 +242,31 @@ export default function App() {
     handleZoomToFit,
   ])
 
+  const shareSessionBoardId = activeShareSession?.boardId ?? null
+  const shareSessionLabel = activeShareSession?.label ?? ''
+
   // Keep ?board=<id> synced in URL and maintain Supabase Realtime collaboration channel
   useEffect(() => {
     if (!initialized) return
 
-    if (activeShareSession && cloudEnabled) {
+    if (shareSessionBoardId && cloudEnabled) {
+      const clientId = getRealtimeClientId()
       const realtimeUser: AuthUser = authUser ?? {
-        id: `guest_${activeShareSession.token.slice(0, 8)}`,
+        id: `guest_${clientId.slice(-6)}`,
         email: '',
-        name: activeShareSession.label || 'Gast',
-        color: '#0891b2',
+        name: shareSessionLabel || 'Gast',
+        color: pickGuestColor(clientId),
       }
-      connectBoardRealtime(activeShareSession.boardId, realtimeUser, applyRemotePatch)
+      connectBoardRealtime({
+        boardId: shareSessionBoardId,
+        user: realtimeUser,
+        isAuthenticated: Boolean(authUser),
+        onRemotePatch: applyRemotePatch,
+        onRemoteDocument: mergeRemoteDocument,
+        onConnected: () => {
+          void syncLatestFromCloud()
+        },
+      })
       return () => {
         disconnectBoardRealtime()
       }
@@ -217,7 +278,16 @@ export default function App() {
         url.searchParams.set('board', activeBoardId)
         window.history.replaceState({}, '', url.toString())
       }
-      connectBoardRealtime(activeBoardId, authUser, applyRemotePatch)
+      connectBoardRealtime({
+        boardId: activeBoardId,
+        user: authUser,
+        isAuthenticated: true,
+        onRemotePatch: applyRemotePatch,
+        onRemoteDocument: mergeRemoteDocument,
+        onConnected: () => {
+          void syncLatestFromCloud()
+        },
+      })
       return () => {
         disconnectBoardRealtime()
       }
@@ -227,13 +297,45 @@ export default function App() {
     return undefined
   }, [
     initialized,
-    activeShareSession,
+    shareSessionBoardId,
+    shareSessionLabel,
     canLoadNormalWorkspace,
     cloudEnabled,
     authUser,
     localBypass,
     activeBoardId,
     applyRemotePatch,
+    mergeRemoteDocument,
+    syncLatestFromCloud,
+  ])
+
+  // Resilient background cloud sync: runs every 1.8s if WebSocket Realtime is unavailable
+  // (e.g. strict browser shields / proxy WS issue), or every 8s as a reconciliation safety-net.
+  useEffect(() => {
+    if (!initialized || !cloudEnabled) return
+    const isActiveCloudBoard =
+      Boolean(shareSessionBoardId) ||
+      (canLoadNormalWorkspace && Boolean(authUser) && !localBypass)
+    if (!isActiveCloudBoard) return
+
+    const intervalMs = realtimeConnected ? 8000 : 1800
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      void syncLatestFromCloud()
+    }, intervalMs)
+
+    return () => {
+      window.clearInterval(timer)
+    }
+  }, [
+    initialized,
+    cloudEnabled,
+    shareSessionBoardId,
+    canLoadNormalWorkspace,
+    authUser,
+    localBypass,
+    realtimeConnected,
+    syncLatestFromCloud,
   ])
 
   // Flush pending persistence write on tab close / hide

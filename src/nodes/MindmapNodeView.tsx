@@ -28,6 +28,7 @@ import {
 import { useBoardStore } from '../store/boardStore'
 import { useUIStore, type CardEditorMode } from '../store/uiStore'
 import { getHiddenDescendantCount, getMindmapChildren } from '../mindmap/layout'
+import { broadcastLiveNodeDraft } from '../services/realtimeService'
 import { RichCardEditor } from '../components/RichCardEditor'
 
 interface MindmapNodeViewProps {
@@ -91,12 +92,14 @@ export const MindmapNodeView = memo(function MindmapNodeView({
   const hasSavedNotes = Boolean(node.notes?.trim())
   const isNotesEditing =
     isEditing && !readOnlyMode && (mindmapNotesEditingNodeId === node.id || hasSavedNotes)
+  const isCompactEditing = isEditing && !readOnlyMode && !isNotesEditing
   const isExpanded = hasSavedNotes || isNotesEditing
 
   const [draftTitle, setDraftTitle] = useState(node.text)
   const [draftNotes, setDraftNotes] = useState(node.notes ?? '')
   const draftRef = useRef({ text: node.text, notes: node.notes ?? '' })
-  const wasNotesEditingRef = useRef(isNotesEditing)
+  const wasNotesEditingRef = useRef(false)
+  const wasCompactEditingRef = useRef(false)
   const titleInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -178,9 +181,9 @@ export const MindmapNodeView = memo(function MindmapNodeView({
     wasNotesEditingRef.current = isNotesEditing
   }, [isNotesEditing, node.notes, node.text, saveNotesDraftIfNeeded])
 
-  // Sync compact single-line title draft when entering compact edit mode
+  // Sync compact single-line title draft only on false -> true transition so remote updates never steal focus
   useEffect(() => {
-    if (isEditing && !isNotesEditing) {
+    if (!wasCompactEditingRef.current && isCompactEditing) {
       draftRef.current = { text: node.text, notes: node.notes ?? '' }
       setDraftTitle(node.text)
       if (titleInputRef.current) {
@@ -188,7 +191,8 @@ export const MindmapNodeView = memo(function MindmapNodeView({
         titleInputRef.current.select()
       }
     }
-  }, [isEditing, isNotesEditing, node.notes, node.text])
+    wasCompactEditingRef.current = isCompactEditing
+  }, [isCompactEditing, node.notes, node.text])
 
   useEffect(() => {
     if (isNotesEditing && cardEditorMode === 'markdown' && textareaRef.current) {
@@ -201,12 +205,27 @@ export const MindmapNodeView = memo(function MindmapNodeView({
   const handleTitleChange = (next: string) => {
     draftRef.current.text = next
     setDraftTitle(next)
+    broadcastLiveNodeDraft({
+      ...node,
+      text: next || node.text,
+      notes: draftRef.current.notes.trim() || undefined,
+      updatedAt: Date.now(),
+    })
   }
 
-  const handleNotesChange = useCallback((next: string) => {
-    draftRef.current.notes = next
-    setDraftNotes(next)
-  }, [])
+  const handleNotesChange = useCallback(
+    (next: string) => {
+      draftRef.current.notes = next
+      setDraftNotes(next)
+      broadcastLiveNodeDraft({
+        ...node,
+        text: draftRef.current.text.trim() || node.text,
+        notes: next.trim() || undefined,
+        updatedAt: Date.now(),
+      })
+    },
+    [node],
+  )
 
   const openNotesEditor = (e?: React.MouseEvent, currentTitleDraft?: string) => {
     e?.stopPropagation()

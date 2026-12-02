@@ -40,6 +40,7 @@ import {
 import { BUILT_IN_TEMPLATES, instantiateTemplate } from '../templates/templateService'
 import { broadcastDocumentPatch } from '../services/realtimeService'
 import { useAuthStore } from './authStore'
+import { useUIStore } from './uiStore'
 
 const MAX_HISTORY = 100
 
@@ -294,7 +295,11 @@ function applyPatch(
 let saveTimer: number | null = null
 let pendingSaveDoc: BoardDocument | null = null
 
-function scheduleAutoSave(doc: BoardDocument, onSaved: (doc: BoardDocument) => void) {
+function scheduleAutoSave(
+  doc: BoardDocument,
+  onSaved: (doc: BoardDocument) => void,
+  onError: () => void,
+) {
   pendingSaveDoc = doc
   if (saveTimer !== null) {
     window.clearTimeout(saveTimer)
@@ -304,7 +309,13 @@ function scheduleAutoSave(doc: BoardDocument, onSaved: (doc: BoardDocument) => v
     saveTimer = null
     pendingSaveDoc = null
     if (toSave) {
-      void saveBoardDocument(toSave).then(() => onSaved(toSave))
+      void saveBoardDocument(toSave)
+        .then(() => {
+          for (const id of Object.keys(toSave.nodes)) knownRemoteNodeIds.add(id)
+          for (const id of Object.keys(toSave.edges)) knownRemoteEdgeIds.add(id)
+          onSaved(toSave)
+        })
+        .catch(() => onError())
     }
   }, 260)
 }
@@ -345,6 +356,8 @@ interface BoardStoreState {
   commitPatch: (patch: DocumentPatch, label: string, recordHistory?: boolean) => void
   /** Apply an incoming patch from a remote collaborator without echoing or polluting local Undo */
   applyRemotePatch: (patch: DocumentPatch) => void
+  /** Conflict-free CRDT-style merge of a fetched/pushed remote BoardDocument snapshot */
+  mergeRemoteDocument: (remoteDoc: BoardDocument) => void
   /** Toggle cloud sharing for live multi-user collaboration via link */
   toggleBoardShared: (nextShared?: boolean) => Promise<boolean>
   /** Silent in-memory preview update during active drag/resize (does not spam history) */
@@ -401,6 +414,57 @@ interface BoardStoreState {
 let previewBroadcastTimer: number | null = null
 let pendingPreviewNodes: Record<NodeId, BoardNode> = {}
 
+const localNodeTombstones = new Map<NodeId, number>()
+const localEdgeTombstones = new Map<EdgeId, number>()
+const knownRemoteNodeIds = new Set<NodeId>()
+const knownRemoteEdgeIds = new Set<EdgeId>()
+
+function resetRemoteSyncTracking(doc: BoardDocument): void {
+  localNodeTombstones.clear()
+  localEdgeTombstones.clear()
+  knownRemoteNodeIds.clear()
+  knownRemoteEdgeIds.clear()
+  for (const id of Object.keys(doc.nodes)) knownRemoteNodeIds.add(id)
+  for (const id of Object.keys(doc.edges)) knownRemoteEdgeIds.add(id)
+}
+
+function recordTombstonesFromPatch(patch: DocumentPatch): void {
+  const now = Date.now()
+  if (patch.nodes) {
+    for (const [id, val] of Object.entries(patch.nodes)) {
+      if (val === null) {
+        localNodeTombstones.set(id, now)
+      } else {
+        localNodeTombstones.delete(id)
+      }
+    }
+  }
+  if (patch.edges) {
+    for (const [id, val] of Object.entries(patch.edges)) {
+      if (val === null) {
+        localEdgeTombstones.set(id, now)
+      } else {
+        localEdgeTombstones.delete(id)
+      }
+    }
+  }
+}
+
+function reflowMindmapRoots(
+  nodes: Record<NodeId, BoardNode>,
+  rootIds: Set<NodeId>,
+): Record<NodeId, BoardNode> {
+  if (rootIds.size === 0) return nodes
+  let nextNodes = nodes
+  for (const rootId of rootIds) {
+    const layoutUpdates = computeMindmapLayoutUpdates(nextNodes, rootId, false)
+    if (Object.keys(layoutUpdates).length > 0) {
+      nextNodes = { ...nextNodes, ...layoutUpdates }
+    }
+  }
+  return nextNodes
+}
+
 function broadcastPreviewThrottled(updates: Record<NodeId, BoardNode>) {
   pendingPreviewNodes = { ...pendingPreviewNodes, ...updates }
   if (previewBroadcastTimer !== null) return
@@ -417,25 +481,31 @@ function broadcastPreviewThrottled(updates: Record<NodeId, BoardNode>) {
 export const useBoardStore = create<BoardStoreState>((set, get) => {
   const triggerSave = (nextDoc: BoardDocument) => {
     set({ saving: true })
-    scheduleAutoSave(nextDoc, (savedDoc) => {
-      set((state) => ({
-        saving: false,
-        lastSavedAt: Date.now(),
-        boards: state.boards
-          .map((b) =>
-            b.id === savedDoc.meta.id
-              ? {
-                  ...b,
-                  title: savedDoc.meta.title,
-                  isShared: savedDoc.meta.isShared,
-                  nodeCount: Object.keys(savedDoc.nodes).length,
-                  updatedAt: savedDoc.meta.updatedAt,
-                }
-              : b,
-          )
-          .sort((a, b) => b.updatedAt - a.updatedAt),
-      }))
-    })
+    scheduleAutoSave(
+      nextDoc,
+      (savedDoc) => {
+        set((state) => ({
+          saving: false,
+          lastSavedAt: Date.now(),
+          boards: state.boards
+            .map((b) =>
+              b.id === savedDoc.meta.id
+                ? {
+                    ...b,
+                    title: savedDoc.meta.title,
+                    isShared: savedDoc.meta.isShared,
+                    nodeCount: Object.keys(savedDoc.nodes).length,
+                    updatedAt: savedDoc.meta.updatedAt,
+                  }
+                : b,
+            )
+            .sort((a, b) => b.updatedAt - a.updatedAt),
+        }))
+      },
+      () => {
+        set({ saving: false })
+      },
+    )
   }
 
   return {
@@ -473,6 +543,7 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
       }
 
       const freshSummaries = await listBoardSummaries()
+      resetRemoteSyncTracking(activeDoc)
       set({
         initialized: true,
         document: activeDoc,
@@ -490,6 +561,7 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
       await flushPendingSave()
       const loaded = await loadBoardDocument(boardId)
       if (!loaded) return
+      resetRemoteSyncTracking(loaded)
       set({
         document: loaded,
         past: [],
@@ -507,6 +579,7 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
       }
       await saveBoardDocument(doc)
       const boards = await listBoardSummaries()
+      resetRemoteSyncTracking(doc)
       set({
         document: doc,
         boards,
@@ -542,6 +615,7 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
         boards = await listBoardSummaries()
       }
 
+      resetRemoteSyncTracking(nextDoc)
       set({
         document: nextDoc,
         boards,
@@ -555,6 +629,7 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
     loadImportedBoard: async (doc) => {
       await flushPendingSave()
       const boards = await listBoardSummaries()
+      resetRemoteSyncTracking(doc)
       set({
         document: doc,
         boards,
@@ -565,6 +640,7 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
     },
 
     loadSharedBoardDocument: (doc) => {
+      resetRemoteSyncTracking(doc)
       set({
         initialized: true,
         document: doc,
@@ -596,6 +672,7 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
 
     commitPatch: (patch, label, recordHistory = true) => {
       const state = get()
+      recordTombstonesFromPatch(patch)
       const { nextDoc, inverse } = applyPatch(state.document, patch)
       const nextPast = recordHistory
         ? [
@@ -615,8 +692,166 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
 
     applyRemotePatch: (patch) => {
       const state = get()
-      const { nextDoc } = applyPatch(state.document, patch)
-      set({ document: nextDoc })
+      const editingId = useUIStore.getState().editingNodeId
+      const affectedRoots = new Set<NodeId>()
+
+      // Filter out stale overwrites of the single node currently focused by the local user
+      let safePatch = patch
+      if (patch.nodes) {
+        const filteredNodes: Record<NodeId, BoardNode | null> = {}
+        for (const [id, val] of Object.entries(patch.nodes)) {
+          const prevNode = state.document.nodes[id]
+          if (id === editingId && val !== null) continue
+          filteredNodes[id] = val
+          if (val === null) {
+            knownRemoteNodeIds.delete(id)
+            if (prevNode?.type === 'mindmap') affectedRoots.add(prevNode.rootId)
+          } else {
+            knownRemoteNodeIds.add(id)
+            localNodeTombstones.delete(id)
+            if (val.type === 'mindmap') affectedRoots.add(val.rootId)
+          }
+        }
+        safePatch = { ...patch, nodes: filteredNodes }
+      }
+      if (patch.edges) {
+        for (const [id, val] of Object.entries(patch.edges)) {
+          if (val === null) {
+            knownRemoteEdgeIds.delete(id)
+          } else {
+            knownRemoteEdgeIds.add(id)
+            localEdgeTombstones.delete(id)
+          }
+        }
+      }
+
+      const { nextDoc } = applyPatch(state.document, safePatch)
+      const reflowedNodes = reflowMindmapRoots(nextDoc.nodes, affectedRoots)
+      set({
+        document:
+          reflowedNodes === nextDoc.nodes
+            ? nextDoc
+            : { ...nextDoc, nodes: reflowedNodes },
+      })
+    },
+
+    mergeRemoteDocument: (remoteDoc) => {
+      const state = get()
+      const localDoc = state.document
+      if (!remoteDoc?.meta || remoteDoc.meta.id !== localDoc.meta.id) return
+
+      const editingId = useUIStore.getState().editingNodeId
+      const remoteUpdatedAt = remoteDoc.meta.updatedAt || 0
+      const affectedRoots = new Set<NodeId>()
+      let changed = false
+
+      const nextNodes: Record<NodeId, BoardNode> = { ...localDoc.nodes }
+      const remoteNodes = remoteDoc.nodes ?? {}
+
+      // 1. Add or update nodes from remote
+      for (const [id, rNode] of Object.entries(remoteNodes)) {
+        const deletedAt = localNodeTombstones.get(id)
+        if (deletedAt && deletedAt >= (rNode.updatedAt || remoteUpdatedAt)) {
+          continue
+        }
+        const lNode = localDoc.nodes[id]
+        if (!lNode) {
+          nextNodes[id] = rNode
+          changed = true
+          if (rNode.type === 'mindmap') affectedRoots.add(rNode.rootId)
+        } else if (id !== editingId) {
+          const rTs = rNode.updatedAt || 0
+          const lTs = lNode.updatedAt || 0
+          if (rTs > lTs) {
+            nextNodes[id] = rNode
+            changed = true
+            if (rNode.type === 'mindmap') affectedRoots.add(rNode.rootId)
+          }
+        }
+      }
+
+      // 2. Remove nodes deleted by a remote collaborator (only if previously known on server)
+      for (const [id, lNode] of Object.entries(localDoc.nodes)) {
+        if (remoteNodes[id]) continue
+        if (id === editingId) continue
+        if (knownRemoteNodeIds.has(id) && (lNode.updatedAt || 0) <= remoteUpdatedAt) {
+          delete nextNodes[id]
+          changed = true
+          if (lNode.type === 'mindmap') affectedRoots.add(lNode.rootId)
+        }
+      }
+
+      // 3. Merge edges
+      const nextEdges: Record<EdgeId, BoardEdge> = { ...localDoc.edges }
+      const remoteEdges = remoteDoc.edges ?? {}
+      for (const [id, rEdge] of Object.entries(remoteEdges)) {
+        const deletedAt = localEdgeTombstones.get(id)
+        if (deletedAt && deletedAt >= (rEdge.createdAt || remoteUpdatedAt)) continue
+        const lEdge = localDoc.edges[id]
+        if (!lEdge || (rEdge.updatedAt || 0) > (lEdge.updatedAt || 0)) {
+          nextEdges[id] = rEdge
+          changed = true
+        }
+      }
+      for (const [id, lEdge] of Object.entries(localDoc.edges)) {
+        if (remoteEdges[id]) continue
+        if (knownRemoteEdgeIds.has(id) && (lEdge.updatedAt || 0) <= remoteUpdatedAt) {
+          delete nextEdges[id]
+          changed = true
+        }
+      }
+
+      // 4. Merge assets & groups
+      const nextAssets = { ...localDoc.assets }
+      for (const [id, asset] of Object.entries(remoteDoc.assets ?? {})) {
+        if (!nextAssets[id]) {
+          nextAssets[id] = asset
+          changed = true
+        }
+      }
+
+      const nextGroups = { ...localDoc.groups }
+      for (const [id, grp] of Object.entries(remoteDoc.groups ?? {})) {
+        if (!nextGroups[id]) {
+          nextGroups[id] = grp
+          changed = true
+        }
+      }
+
+      // 5. Merge board title if remote is newer
+      let nextTitle = localDoc.meta.title
+      if (
+        remoteDoc.meta.title &&
+        remoteDoc.meta.title !== localDoc.meta.title &&
+        remoteUpdatedAt > (localDoc.meta.updatedAt || 0)
+      ) {
+        nextTitle = remoteDoc.meta.title
+        changed = true
+      }
+
+      // Update server snapshot knowledge
+      knownRemoteNodeIds.clear()
+      for (const id of Object.keys(remoteNodes)) knownRemoteNodeIds.add(id)
+      knownRemoteEdgeIds.clear()
+      for (const id of Object.keys(remoteEdges)) knownRemoteEdgeIds.add(id)
+
+      if (!changed) return
+
+      const reflowedNodes = reflowMindmapRoots(nextNodes, affectedRoots)
+      set({
+        document: {
+          ...localDoc,
+          meta: {
+            ...localDoc.meta,
+            title: nextTitle,
+            updatedAt: Math.max(localDoc.meta.updatedAt || 0, remoteUpdatedAt),
+          },
+          nodes: reflowedNodes,
+          edges: nextEdges,
+          assets: nextAssets,
+          groups: nextGroups,
+        },
+      })
     },
 
     toggleBoardShared: async (nextShared) => {

@@ -18,6 +18,9 @@ export function getSupabaseClient(): SupabaseClient | null {
         detectSessionInUrl: false,
       },
       realtime: {
+        // Explicit Phoenix v1 JSON protocol ensures full compatibility across
+        // all self-hosted Coolify supabase/realtime container versions.
+        vsn: '1.0.0',
         params: {
           eventsPerSecond: 20,
         },
