@@ -1,0 +1,308 @@
+@import "tailwindcss";
+
+:root {
+  --ob-canvas-bg: #f6f7f9;
+  --ob-grid-dot: #cfd6e1;
+  --ob-surface: #ffffff;
+  --ob-surface-elevated: #ffffff;
+  --ob-surface-subtle: #f1f5f9;
+  --ob-surface-hover: #e8eef6;
+  --ob-border: rgba(15, 23, 42, 0.09);
+  --ob-border-strong: rgba(15, 23, 42, 0.16);
+  --ob-text: #0f172a;
+  --ob-text-secondary: #475569;
+  --ob-text-muted: #64748b;
+  --ob-accent: #2563eb;
+  --ob-accent-hover: #1d4ed8;
+  --ob-accent-soft: rgba(37, 99, 235, 0.1);
+  --ob-accent-border: rgba(37, 99, 235, 0.35);
+  --ob-danger: #dc2626;
+  --ob-danger-soft: rgba(220, 38, 38, 0.1);
+  --ob-edge: #64748b;
+  --ob-edge-selected: #2563eb;
+  --ob-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --ob-shadow-md: 0 6px 20px -4px rgba(15, 23, 42, 0.1), 0 2px 6px -1px rgba(15, 23, 42, 0.05);
+  --ob-shadow-lg: 0 18px 42px -10px rgba(15, 23, 42, 0.18), 0 6px 16px -4px rgba(15, 23, 42, 0.08);
+  --ob-selection-bg: rgba(37, 99, 235, 0.09);
+  --ob-selection-border: #2563eb;
+  --ob-group-border: rgba(37, 99, 235, 0.35);
+  --ob-group-bg: rgba(37, 99, 235, 0.03);
+}
+
+.dark {
+  --ob-canvas-bg: #111419;
+  --ob-grid-dot: #282e39;
+  --ob-surface: #181c23;
+  --ob-surface-elevated: #1e232c;
+  --ob-surface-subtle: #232934;
+  --ob-surface-hover: #2a313e;
+  --ob-border: rgba(255, 255, 255, 0.09);
+  --ob-border-strong: rgba(255, 255, 255, 0.17);
+  --ob-text: #f1f5f9;
+  --ob-text-secondary: #cbd5e1;
+  --ob-text-muted: #94a3b8;
+  --ob-accent: #3b82f6;
+  --ob-accent-hover: #60a5fa;
+  --ob-accent-soft: rgba(59, 130, 246, 0.16);
+  --ob-accent-border: rgba(59, 130, 246, 0.45);
+  --ob-danger: #f87171;
+  --ob-danger-soft: rgba(248, 113, 113, 0.14);
+  --ob-edge: #94a3b8;
+  --ob-edge-selected: #60a5fa;
+  --ob-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --ob-shadow-md: 0 10px 26px -6px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --ob-shadow-lg: 0 24px 56px -12px rgba(0, 0, 0, 0.65), 0 8px 20px rgba(0, 0, 0, 0.4);
+  --ob-selection-bg: rgba(59, 130, 246, 0.14);
+  --ob-selection-border: #60a5fa;
+  --ob-group-border: rgba(96, 165, 250, 0.4);
+  --ob-group-bg: rgba(59, 130, 246, 0.05);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background-color: var(--ob-canvas-bg);
+  color: var(--ob-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+code,
+pre,
+.font-mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Floating studio panels */
+.ob-panel {
+  background-color: var(--ob-surface);
+  border: 1px solid var(--ob-border);
+  box-shadow: var(--ob-shadow-md);
+  color: var(--ob-text);
+}
+
+.ob-panel-lg {
+  background-color: var(--ob-surface-elevated);
+  border: 1px solid var(--ob-border);
+  box-shadow: var(--ob-shadow-lg);
+  color: var(--ob-text);
+}
+
+.ob-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  border-radius: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--ob-text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, transform 80ms ease;
+  user-select: none;
+}
+
+.ob-btn:hover:not(:disabled) {
+  background-color: var(--ob-surface-hover);
+  color: var(--ob-text);
+}
+
+.ob-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.ob-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ob-btn-active {
+  background-color: var(--ob-accent-soft) !important;
+  color: var(--ob-accent) !important;
+  border-color: var(--ob-accent-border) !important;
+}
+
+.ob-btn-primary {
+  background-color: var(--ob-accent);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.ob-btn-primary:hover:not(:disabled) {
+  background-color: var(--ob-accent-hover);
+  color: #ffffff;
+}
+
+.ob-btn-danger:hover:not(:disabled) {
+  background-color: var(--ob-danger-soft);
+  color: var(--ob-danger);
+}
+
+/* Custom thin scrollbars inside cards, PDFs, modals */
+.ob-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.ob-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ob-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--ob-border-strong);
+  border-radius: 9999px;
+}
+
+.ob-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--ob-text-muted);
+}
+
+/* Markdown rendering inside Cards */
+.ob-markdown {
+  font-size: 0.84rem;
+  line-height: 1.52;
+  color: var(--ob-text);
+  word-break: break-word;
+}
+
+.ob-markdown h1 {
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  margin: 0.25rem 0 0.45rem;
+  line-height: 1.3;
+}
+
+.ob-markdown h2 {
+  font-size: 1rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  margin: 0.5rem 0 0.35rem;
+  line-height: 1.35;
+}
+
+.ob-markdown h3 {
+  font-size: 0.9rem;
+  font-weight: 600;
+  margin: 0.45rem 0 0.25rem;
+}
+
+.ob-markdown p {
+  margin: 0 0 0.45rem;
+}
+
+.ob-markdown p:last-child,
+.ob-markdown ul:last-child,
+.ob-markdown ol:last-child {
+  margin-bottom: 0;
+}
+
+.ob-markdown ul,
+.ob-markdown ol {
+  margin: 0.2rem 0 0.5rem;
+  padding-left: 1.25rem;
+}
+
+.ob-markdown ul {
+  list-style-type: disc;
+}
+
+.ob-markdown ol {
+  list-style-type: decimal;
+}
+
+.ob-markdown ul.contains-task-list {
+  list-style-type: none;
+  padding-left: 0;
+}
+
+.ob-markdown li {
+  margin: 0.2rem 0;
+}
+
+.ob-markdown li.task-list-item {
+  position: relative;
+  padding-left: 1.45rem;
+  margin: 0.3rem 0;
+}
+
+.ob-markdown li.task-list-item > input[type="checkbox"] {
+  position: absolute;
+  left: 0;
+  top: 0.24rem;
+  margin: 0;
+}
+
+.ob-markdown blockquote {
+  margin: 0.4rem 0;
+  padding: 0.25rem 0.65rem;
+  border-left: 3px solid var(--ob-border-strong);
+  color: var(--ob-text-secondary);
+  font-style: italic;
+}
+
+.ob-markdown code {
+  font-size: 0.78rem;
+  padding: 0.08rem 0.32rem;
+  border-radius: 0.25rem;
+  background: var(--ob-surface-subtle);
+  border: 1px solid var(--ob-border);
+}
+
+.ob-markdown pre {
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.45rem;
+  background: var(--ob-surface-subtle);
+  border: 1px solid var(--ob-border);
+  overflow-x: auto;
+  margin: 0.4rem 0;
+}
+
+.ob-markdown pre code {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.ob-markdown strong {
+  font-weight: 650;
+}
+
+.ob-markdown hr {
+  border: none;
+  border-top: 1px solid var(--ob-border);
+  margin: 0.55rem 0;
+}
+
+.ob-markdown a {
+  color: var(--ob-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+@keyframes ob-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ob-animate-in {
+  animation: ob-fade-in 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}

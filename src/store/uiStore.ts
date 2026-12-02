@@ -1,0 +1,278 @@
+import { create } from 'zustand'
+import type {
+  ClipboardData,
+  EdgeId,
+  NodeId,
+  PdfModalState,
+  ThemeMode,
+  ToolType,
+  ViewportState,
+} from '../types/board'
+import { clampZoom, DEFAULT_GRID_SIZE } from '../canvas/geometry'
+
+const PREFS_KEY = 'openboard-ui-prefs-v1'
+
+interface StoredPrefs {
+  theme: ThemeMode
+  gridEnabled: boolean
+  snapToGrid: boolean
+  showMiniMap: boolean
+  lastBoardId: string | null
+}
+
+function loadPrefs(): StoredPrefs {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<StoredPrefs>
+      return {
+        theme: parsed.theme === 'dark' ? 'dark' : 'light',
+        gridEnabled: parsed.gridEnabled ?? true,
+        snapToGrid: parsed.snapToGrid ?? true,
+        showMiniMap: parsed.showMiniMap ?? true,
+        lastBoardId: parsed.lastBoardId ?? null,
+      }
+    }
+  } catch {
+    // Ignore localStorage read errors
+  }
+
+  const prefersDark =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-color-scheme: dark)').matches
+  return {
+    theme: prefersDark ? 'dark' : 'light',
+    gridEnabled: true,
+    snapToGrid: true,
+    showMiniMap: true,
+    lastBoardId: null,
+  }
+}
+
+function persistPrefs(prefs: StoredPrefs) {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export interface ToastMessage {
+  id: number
+  text: string
+  tone: 'info' | 'success' | 'error'
+}
+
+interface UIStoreState {
+  viewport: ViewportState
+  activeTool: ToolType
+  selectedNodeIds: NodeId[]
+  selectedEdgeIds: EdgeId[]
+  editingNodeId: NodeId | null
+  editingEdgeId: EdgeId | null
+  gridEnabled: boolean
+  snapToGrid: boolean
+  gridSize: number
+  showMiniMap: boolean
+  theme: ThemeMode
+  lastBoardId: string | null
+  clipboard: ClipboardData | null
+  pdfModal: PdfModalState | null
+  templateModalOpen: boolean
+  saveTemplateModalOpen: boolean
+  boardMenuOpen: boolean
+  shortcutsOpen: boolean
+  toast: ToastMessage | null
+
+  setViewport: (viewport: ViewportState) => void
+  panBy: (dx: number, dy: number) => void
+  zoomAt: (nextZoom: number, focalX: number, focalY: number) => void
+  setActiveTool: (tool: ToolType) => void
+  selectNodes: (ids: NodeId[], append?: boolean) => void
+  selectEdges: (ids: EdgeId[], append?: boolean) => void
+  clearSelection: () => void
+  setEditingNodeId: (id: NodeId | null) => void
+  setEditingEdgeId: (id: EdgeId | null) => void
+  toggleGrid: () => void
+  toggleSnapToGrid: () => void
+  toggleMiniMap: () => void
+  toggleTheme: () => void
+  setLastBoardId: (id: string) => void
+  setClipboard: (data: ClipboardData | null) => void
+  openPdfModal: (modal: PdfModalState) => void
+  closePdfModal: () => void
+  setTemplateModalOpen: (open: boolean) => void
+  setSaveTemplateModalOpen: (open: boolean) => void
+  setBoardMenuOpen: (open: boolean) => void
+  setShortcutsOpen: (open: boolean) => void
+  showToast: (text: string, tone?: 'info' | 'success' | 'error') => void
+}
+
+const initialPrefs = loadPrefs()
+
+let toastTimer: number | null = null
+
+export const useUIStore = create<UIStoreState>((set, get) => ({
+  viewport: { x: 180, y: 120, zoom: 1 },
+  activeTool: 'select',
+  selectedNodeIds: [],
+  selectedEdgeIds: [],
+  editingNodeId: null,
+  editingEdgeId: null,
+  gridEnabled: initialPrefs.gridEnabled,
+  snapToGrid: initialPrefs.snapToGrid,
+  gridSize: DEFAULT_GRID_SIZE,
+  showMiniMap: initialPrefs.showMiniMap,
+  theme: initialPrefs.theme,
+  lastBoardId: initialPrefs.lastBoardId,
+  clipboard: null,
+  pdfModal: null,
+  templateModalOpen: false,
+  saveTemplateModalOpen: false,
+  boardMenuOpen: false,
+  shortcutsOpen: false,
+  toast: null,
+
+  setViewport: (viewport) => set({ viewport }),
+
+  panBy: (dx, dy) =>
+    set((s) => ({
+      viewport: { ...s.viewport, x: s.viewport.x + dx, y: s.viewport.y + dy },
+    })),
+
+  zoomAt: (rawNextZoom, focalX, focalY) =>
+    set((s) => {
+      const nextZoom = clampZoom(rawNextZoom)
+      const ratio = nextZoom / s.viewport.zoom
+      return {
+        viewport: {
+          zoom: nextZoom,
+          x: focalX - (focalX - s.viewport.x) * ratio,
+          y: focalY - (focalY - s.viewport.y) * ratio,
+        },
+      }
+    }),
+
+  setActiveTool: (activeTool) => set({ activeTool }),
+
+  selectNodes: (ids, append = false) =>
+    set((s) => {
+      const next = append
+        ? Array.from(new Set([...s.selectedNodeIds, ...ids]))
+        : Array.from(new Set(ids))
+      return {
+        selectedNodeIds: next,
+        selectedEdgeIds: append ? s.selectedEdgeIds : [],
+        editingEdgeId: null,
+      }
+    }),
+
+  selectEdges: (ids, append = false) =>
+    set((s) => {
+      const next = append
+        ? Array.from(new Set([...s.selectedEdgeIds, ...ids]))
+        : Array.from(new Set(ids))
+      return {
+        selectedEdgeIds: next,
+        selectedNodeIds: append ? s.selectedNodeIds : [],
+        editingNodeId: null,
+      }
+    }),
+
+  clearSelection: () =>
+    set({
+      selectedNodeIds: [],
+      selectedEdgeIds: [],
+      editingNodeId: null,
+      editingEdgeId: null,
+    }),
+
+  setEditingNodeId: (editingNodeId) =>
+    set({ editingNodeId, editingEdgeId: null }),
+
+  setEditingEdgeId: (editingEdgeId) =>
+    set({ editingEdgeId, editingNodeId: null }),
+
+  toggleGrid: () =>
+    set((s) => {
+      const gridEnabled = !s.gridEnabled
+      persistPrefs({
+        theme: s.theme,
+        gridEnabled,
+        snapToGrid: s.snapToGrid,
+        showMiniMap: s.showMiniMap,
+        lastBoardId: s.lastBoardId,
+      })
+      return { gridEnabled }
+    }),
+
+  toggleSnapToGrid: () =>
+    set((s) => {
+      const snapToGrid = !s.snapToGrid
+      persistPrefs({
+        theme: s.theme,
+        gridEnabled: s.gridEnabled,
+        snapToGrid,
+        showMiniMap: s.showMiniMap,
+        lastBoardId: s.lastBoardId,
+      })
+      return { snapToGrid }
+    }),
+
+  toggleMiniMap: () =>
+    set((s) => {
+      const showMiniMap = !s.showMiniMap
+      persistPrefs({
+        theme: s.theme,
+        gridEnabled: s.gridEnabled,
+        snapToGrid: s.snapToGrid,
+        showMiniMap,
+        lastBoardId: s.lastBoardId,
+      })
+      return { showMiniMap }
+    }),
+
+  toggleTheme: () =>
+    set((s) => {
+      const theme: ThemeMode = s.theme === 'dark' ? 'light' : 'dark'
+      persistPrefs({
+        theme,
+        gridEnabled: s.gridEnabled,
+        snapToGrid: s.snapToGrid,
+        showMiniMap: s.showMiniMap,
+        lastBoardId: s.lastBoardId,
+      })
+      return { theme }
+    }),
+
+  setLastBoardId: (lastBoardId) => {
+    const s = get()
+    persistPrefs({
+      theme: s.theme,
+      gridEnabled: s.gridEnabled,
+      snapToGrid: s.snapToGrid,
+      showMiniMap: s.showMiniMap,
+      lastBoardId,
+    })
+    set({ lastBoardId })
+  },
+
+  setClipboard: (clipboard) => set({ clipboard }),
+  openPdfModal: (pdfModal) => set({ pdfModal }),
+  closePdfModal: () => set({ pdfModal: null }),
+  setTemplateModalOpen: (templateModalOpen) => set({ templateModalOpen }),
+  setSaveTemplateModalOpen: (saveTemplateModalOpen) => set({ saveTemplateModalOpen }),
+  setBoardMenuOpen: (boardMenuOpen) => set({ boardMenuOpen }),
+  setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
+
+  showToast: (text, tone = 'info') => {
+    if (toastTimer !== null) {
+      window.clearTimeout(toastTimer)
+    }
+    set({ toast: { id: Date.now(), text, tone } })
+    toastTimer = window.setTimeout(() => {
+      set({ toast: null })
+      toastTimer = null
+    }, 2800)
+  },
+}))

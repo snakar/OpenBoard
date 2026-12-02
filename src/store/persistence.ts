@@ -1,0 +1,354 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
+import type {
+  AssetId,
+  BoardDocument,
+  BoardExportBundle,
+  BoardId,
+  BoardSummary,
+  BoardTemplate,
+  TemplateId,
+} from '../types/board'
+import { createId } from '../utils/ids'
+import { useAuthStore } from './authStore'
+import {
+  deleteCloudBoard,
+  deleteCloudTemplate,
+  downloadCloudAsset,
+  fetchCloudBoard,
+  fetchCloudBoardSummaries,
+  fetchCloudTemplates,
+  uploadCloudAsset,
+  upsertCloudBoard,
+  upsertCloudTemplate,
+} from '../services/supabaseStorage'
+
+interface OpenBoardDB extends DBSchema {
+  boards: {
+    key: BoardId
+    value: BoardDocument
+    indexes: { 'by-updated': number }
+  }
+  assets: {
+    key: AssetId
+    value: {
+      id: AssetId
+      blob: Blob
+      mimeType: string
+      name: string
+      createdAt: number
+    }
+  }
+  templates: {
+    key: TemplateId
+    value: BoardTemplate
+    indexes: { 'by-created': number }
+  }
+}
+
+const DB_NAME = 'openboard-local-db'
+const DB_VERSION = 1
+
+let dbPromise: Promise<IDBPDatabase<OpenBoardDB>> | null = null
+
+function getDB(): Promise<IDBPDatabase<OpenBoardDB>> {
+  if (!dbPromise) {
+    dbPromise = openDB<OpenBoardDB>(DB_NAME, DB_VERSION, {
+      upgrade(db) {
+        if (!db.objectStoreNames.contains('boards')) {
+          const store = db.createObjectStore('boards', { keyPath: 'meta.id' })
+          store.createIndex('by-updated', 'meta.updatedAt')
+        }
+        if (!db.objectStoreNames.contains('assets')) {
+          db.createObjectStore('assets', { keyPath: 'id' })
+        }
+        if (!db.objectStoreNames.contains('templates')) {
+          const store = db.createObjectStore('templates', { keyPath: 'id' })
+          store.createIndex('by-created', 'createdAt')
+        }
+      },
+    })
+  }
+  return dbPromise
+}
+
+function getActiveCloudUserId(): string | null {
+  const auth = useAuthStore.getState()
+  if (!auth.cloudEnabled || auth.localBypass || !auth.user) return null
+  return auth.user.id
+}
+
+// Memory cache for Object URLs and Blobs to keep canvas rendering instant
+const objectUrlCache = new Map<AssetId, string>()
+const blobCache = new Map<AssetId, Blob>()
+
+export async function saveBoardDocument(doc: BoardDocument): Promise<void> {
+  const db = await getDB()
+  await db.put('boards', doc)
+
+  const cloudUserId = getActiveCloudUserId()
+  if (cloudUserId) {
+    await upsertCloudBoard(doc, cloudUserId)
+  }
+}
+
+export async function loadBoardDocument(id: BoardId): Promise<BoardDocument | undefined> {
+  const db = await getDB()
+  const cloudUserId = getActiveCloudUserId()
+
+  if (cloudUserId) {
+    try {
+      const cloudDoc = await fetchCloudBoard(id)
+      if (cloudDoc) {
+        await db.put('boards', cloudDoc)
+        return cloudDoc
+      }
+    } catch {
+      // Fall back to local IndexedDB cache when offline
+    }
+  }
+
+  return db.get('boards', id)
+}
+
+export async function deleteBoardDocument(id: BoardId): Promise<void> {
+  const db = await getDB()
+  await db.delete('boards', id)
+
+  const cloudUserId = getActiveCloudUserId()
+  if (cloudUserId) {
+    await deleteCloudBoard(id)
+  }
+}
+
+export async function listBoardSummaries(): Promise<BoardSummary[]> {
+  const cloudUserId = getActiveCloudUserId()
+  if (cloudUserId) {
+    try {
+      return await fetchCloudBoardSummaries()
+    } catch {
+      // Fall back to IndexedDB cache when offline
+    }
+  }
+
+  const db = await getDB()
+  const docs = await db.getAll('boards')
+  return docs
+    .map((doc) => ({
+      id: doc.meta.id,
+      title: doc.meta.title,
+      nodeCount: Object.keys(doc.nodes).length,
+      ownerId: doc.meta.ownerId,
+      isShared: doc.meta.isShared,
+      createdAt: doc.meta.createdAt,
+      updatedAt: doc.meta.updatedAt,
+    }))
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+export async function saveAssetBlob(
+  id: AssetId,
+  blob: Blob,
+  name: string,
+): Promise<void> {
+  const db = await getDB()
+  blobCache.set(id, blob)
+  const existingUrl = objectUrlCache.get(id)
+  if (existingUrl) {
+    URL.revokeObjectURL(existingUrl)
+    objectUrlCache.delete(id)
+  }
+  await db.put('assets', {
+    id,
+    blob,
+    mimeType: blob.type || 'application/octet-stream',
+    name,
+    createdAt: Date.now(),
+  })
+
+  const cloudUserId = getActiveCloudUserId()
+  if (cloudUserId) {
+    await uploadCloudAsset(id, blob)
+  }
+}
+
+export async function loadAssetBlob(id: AssetId): Promise<Blob | null> {
+  const cached = blobCache.get(id)
+  if (cached) return cached
+
+  const db = await getDB()
+  const record = await db.get('assets', id)
+  if (record) {
+    blobCache.set(id, record.blob)
+    return record.blob
+  }
+
+  const cloudUserId = getActiveCloudUserId()
+  if (cloudUserId) {
+    const cloudBlob = await downloadCloudAsset(id)
+    if (cloudBlob) {
+      blobCache.set(id, cloudBlob)
+      await db.put('assets', {
+        id,
+        blob: cloudBlob,
+        mimeType: cloudBlob.type || 'application/octet-stream',
+        name: id,
+        createdAt: Date.now(),
+      })
+      return cloudBlob
+    }
+  }
+
+  return null
+}
+
+export async function getAssetObjectUrl(id: AssetId): Promise<string | null> {
+  const cached = objectUrlCache.get(id)
+  if (cached) return cached
+  const blob = await loadAssetBlob(id)
+  if (!blob) return null
+  const url = URL.createObjectURL(blob)
+  objectUrlCache.set(id, url)
+  return url
+}
+
+export async function saveCustomTemplate(template: BoardTemplate): Promise<void> {
+  const db = await getDB()
+  await db.put('templates', template)
+
+  const cloudUserId = getActiveCloudUserId()
+  if (cloudUserId) {
+    await upsertCloudTemplate(template, cloudUserId, true)
+  }
+}
+
+export async function loadCustomTemplates(): Promise<BoardTemplate[]> {
+  const cloudUserId = getActiveCloudUserId()
+  if (cloudUserId) {
+    try {
+      const cloudTemplates = await fetchCloudTemplates()
+      return cloudTemplates.sort((a, b) => b.createdAt - a.createdAt)
+    } catch {
+      // Fall back to IndexedDB cache
+    }
+  }
+
+  const db = await getDB()
+  const list = await db.getAll('templates')
+  return list.sort((a, b) => b.createdAt - a.createdAt)
+}
+
+export async function deleteCustomTemplate(id: TemplateId): Promise<void> {
+  const db = await getDB()
+  await db.delete('templates', id)
+
+  const cloudUserId = getActiveCloudUserId()
+  if (cloudUserId) {
+    await deleteCloudTemplate(id)
+  }
+}
+
+export function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
+}
+
+export async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
+  const res = await fetch(dataUrl)
+  return res.blob()
+}
+
+export async function exportBoardToBundle(doc: BoardDocument): Promise<BoardExportBundle> {
+  const embeddedAssets: Record<AssetId, string> = {}
+
+  const referencedIds = new Set<AssetId>(Object.keys(doc.assets))
+  for (const node of Object.values(doc.nodes)) {
+    if (node.type === 'image' || node.type === 'pdf') {
+      referencedIds.add(node.assetId)
+    }
+  }
+
+  for (const assetId of referencedIds) {
+    const blob = await loadAssetBlob(assetId)
+    if (blob) {
+      embeddedAssets[assetId] = await blobToDataUrl(blob)
+    }
+  }
+
+  return {
+    format: 'openboard-export',
+    schemaVersion: 1,
+    exportedAt: Date.now(),
+    document: doc,
+    embeddedAssets,
+  }
+}
+
+export async function importBoardFromBundle(raw: unknown): Promise<BoardDocument> {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Ungültige Backup-Datei: Kein JSON-Objekt.')
+  }
+
+  const candidate = raw as Partial<BoardExportBundle>
+  if (candidate.format !== 'openboard-export' || !candidate.document) {
+    throw new Error('Ungültiges Format: Keine gültige OpenBoard-Backup-Datei.')
+  }
+
+  const doc = candidate.document
+  if (!doc.meta || !doc.nodes || !doc.edges) {
+    throw new Error('Unvollständiges Board-Dokument in der Backup-Datei.')
+  }
+
+  const now = Date.now()
+  const newBoardId = createId('board')
+  const assetIdMap = new Map<AssetId, AssetId>()
+
+  const newAssets: BoardDocument['assets'] = {}
+  const embedded = candidate.embeddedAssets ?? {}
+
+  for (const [oldId, meta] of Object.entries(doc.assets ?? {})) {
+    const nextAssetId = createId('asset')
+    assetIdMap.set(oldId, nextAssetId)
+    newAssets[nextAssetId] = { ...meta, id: nextAssetId }
+
+    const dataUrl = embedded[oldId]
+    if (dataUrl) {
+      const blob = await dataUrlToBlob(dataUrl)
+      await saveAssetBlob(nextAssetId, blob, meta.name)
+    }
+  }
+
+  const newNodes: BoardDocument['nodes'] = {}
+  for (const [nodeId, node] of Object.entries(doc.nodes)) {
+    if ((node.type === 'image' || node.type === 'pdf') && assetIdMap.has(node.assetId)) {
+      newNodes[nodeId] = {
+        ...node,
+        assetId: assetIdMap.get(node.assetId)!,
+      }
+    } else {
+      newNodes[nodeId] = { ...node }
+    }
+  }
+
+  const importedDoc: BoardDocument = {
+    schemaVersion: 1,
+    meta: {
+      id: newBoardId,
+      title: `${doc.meta.title || 'Importiertes Board'} (Import)`,
+      ownerId: getActiveCloudUserId() ?? undefined,
+      isShared: false,
+      createdAt: now,
+      updatedAt: now,
+    },
+    nodes: newNodes,
+    edges: { ...(doc.edges ?? {}) },
+    assets: newAssets,
+    groups: { ...(doc.groups ?? {}) },
+  }
+
+  await saveBoardDocument(importedDoc)
+  return importedDoc
+}
