@@ -20,8 +20,9 @@ Diese Anleitung richtet **OpenBoard** als Container in **Coolify** ein – inklu
    GOTRUE_SITE_URL=https://board.deine-domain.de
    API_EXTERNAL_URL=https://supabase.deine-domain.de/auth/v1
    ADDITIONAL_REDIRECT_URLS=https://board.deine-domain.de,https://board.deine-domain.de/**
+   ENABLE_EMAIL_AUTOCONFIRM=true
    ```
-   *(Nach Änderung der Auth-Variablen den Supabase-Service in Coolify kurz neu starten.)*
+   *(Nach Änderung der Auth-Variablen den Supabase-Service in Coolify kurz neu starten. `ENABLE_EMAIL_AUTOCONFIRM=true` verhindert, dass Supabase bei Authentik-SSO-Logins vergeblich eine Bestätigungs-E-Mail versenden will.)*
 
 ---
 
