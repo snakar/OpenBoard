@@ -472,7 +472,24 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
         return
       }
       if (readOnlyMode) return
-      if (node.type === 'card' || node.type === 'mindmap') {
+      if (node.type === 'card') {
+        selectNodes([node.id])
+        setEditingNodeId(node.id)
+      } else if (node.type === 'mindmap') {
+        if (node.notes?.trim() && (node.width < 360 || node.height < 260)) {
+          useBoardStore.getState().updateNode(
+            node.id,
+            (curr) =>
+              curr.type === 'mindmap'
+                ? {
+                    ...curr,
+                    width: Math.max(curr.width, 360),
+                    height: Math.max(curr.height, 260),
+                  }
+                : curr,
+            'Mindmap-Notiz bearbeiten',
+          )
+        }
         selectNodes([node.id])
         setEditingNodeId(node.id)
       }

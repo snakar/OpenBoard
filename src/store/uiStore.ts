@@ -75,6 +75,7 @@ interface UIStoreState {
   selectedNodeIds: NodeId[]
   selectedEdgeIds: EdgeId[]
   editingNodeId: NodeId | null
+  mindmapNotesEditingNodeId: NodeId | null
   editingEdgeId: EdgeId | null
   gridEnabled: boolean
   snapToGrid: boolean
@@ -103,6 +104,7 @@ interface UIStoreState {
   selectEdges: (ids: EdgeId[], append?: boolean) => void
   clearSelection: () => void
   setEditingNodeId: (id: NodeId | null) => void
+  setMindmapNotesEditingNodeId: (id: NodeId | null) => void
   setEditingEdgeId: (id: EdgeId | null) => void
   toggleGrid: () => void
   toggleSnapToGrid: () => void
@@ -133,6 +135,7 @@ export const useUIStore = create<UIStoreState>((set, get) => ({
   selectedNodeIds: [],
   selectedEdgeIds: [],
   editingNodeId: null,
+  mindmapNotesEditingNodeId: null,
   editingEdgeId: null,
   gridEnabled: initialPrefs.gridEnabled,
   snapToGrid: initialPrefs.snapToGrid,
@@ -196,6 +199,7 @@ export const useUIStore = create<UIStoreState>((set, get) => ({
         selectedEdgeIds: next,
         selectedNodeIds: append ? s.selectedNodeIds : [],
         editingNodeId: null,
+        mindmapNotesEditingNodeId: null,
       }
     }),
 
@@ -204,14 +208,29 @@ export const useUIStore = create<UIStoreState>((set, get) => ({
       selectedNodeIds: [],
       selectedEdgeIds: [],
       editingNodeId: null,
+      mindmapNotesEditingNodeId: null,
       editingEdgeId: null,
     }),
 
   setEditingNodeId: (editingNodeId) =>
-    set({ editingNodeId, editingEdgeId: null }),
+    set((s) => ({
+      editingNodeId,
+      mindmapNotesEditingNodeId:
+        editingNodeId && editingNodeId === s.mindmapNotesEditingNodeId
+          ? s.mindmapNotesEditingNodeId
+          : null,
+      editingEdgeId: null,
+    })),
+
+  setMindmapNotesEditingNodeId: (mindmapNotesEditingNodeId) =>
+    set((s) => ({
+      mindmapNotesEditingNodeId,
+      editingNodeId: mindmapNotesEditingNodeId ?? s.editingNodeId,
+      editingEdgeId: null,
+    })),
 
   setEditingEdgeId: (editingEdgeId) =>
-    set({ editingEdgeId, editingNodeId: null }),
+    set({ editingEdgeId, editingNodeId: null, mindmapNotesEditingNodeId: null }),
 
   toggleGrid: () =>
     set((s) => {

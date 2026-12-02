@@ -21,7 +21,8 @@ const SHORTCUT_GROUPS: Array<{
     items: [
       { keys: 'Tab', desc: 'Unterknoten (Child) erstellen' },
       { keys: 'Enter', desc: 'Geschwisterknoten (Sibling) erstellen' },
-      { keys: 'Doppelklick', desc: 'Knotentext bearbeiten' },
+      { keys: 'Shift + Enter', desc: 'Mehr Text, Aufzählungen & Checklisten im Knoten' },
+      { keys: 'Doppelklick', desc: 'Knotentext / Notizen bearbeiten' },
     ],
   },
   {

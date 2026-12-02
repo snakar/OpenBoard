@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeRaw from 'rehype-raw'
-import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
+import rehypeSanitize from 'rehype-sanitize'
 import {
   Bold,
   CheckSquare,
@@ -15,6 +15,10 @@ import {
 } from 'lucide-react'
 import type { CardNode, ThemeMode } from '../types/board'
 import { getCardColorStyles } from '../utils/colors'
+import {
+  MARKDOWN_SANITIZE_SCHEMA,
+  toggleMarkdownCheckbox,
+} from '../utils/markdownChecklist'
 import { useBoardStore } from '../store/boardStore'
 import { useUIStore, type CardEditorMode } from '../store/uiStore'
 import { RichCardEditor } from '../components/RichCardEditor'
@@ -23,28 +27,6 @@ interface CardNodeViewProps {
   node: CardNode
   isEditing: boolean
   theme: ThemeMode
-}
-
-const SANITIZE_SCHEMA = {
-  ...defaultSchema,
-  tagNames: [...(defaultSchema.tagNames ?? []), 'u', 'mark'],
-}
-
-function toggleMarkdownCheckbox(markdown: string, targetIndex: number): string {
-  const lines = markdown.split('\n')
-  let idx = 0
-  for (let i = 0; i < lines.length; i++) {
-    const match = /^(\s*[-*+]\s+\[)([ xX])(\]\s*.*)$/.exec(lines[i])
-    if (match) {
-      if (idx === targetIndex) {
-        const nextMark = match[2] === ' ' ? 'x' : ' '
-        lines[i] = `${match[1]}${nextMark}${match[3]}`
-        return lines.join('\n')
-      }
-      idx += 1
-    }
-  }
-  return markdown
 }
 
 export const CardNodeView = memo(function CardNodeView({
@@ -343,7 +325,7 @@ export const CardNodeView = memo(function CardNodeView({
           {node.content.trim() ? (
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
-              rehypePlugins={[rehypeRaw, [rehypeSanitize, SANITIZE_SCHEMA]]}
+              rehypePlugins={[rehypeRaw, [rehypeSanitize, MARKDOWN_SANITIZE_SCHEMA]]}
               components={{
                 input(props) {
                   if (props.type === 'checkbox') {

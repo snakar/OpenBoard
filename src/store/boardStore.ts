@@ -1054,6 +1054,29 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
       const current = doc.nodes[id]
       if (!current) return
       const updated = { ...updater(current), updatedAt: Date.now() }
+
+      if (
+        current.type === 'mindmap' &&
+        updated.type === 'mindmap' &&
+        (updated.width !== current.width || updated.height !== current.height)
+      ) {
+        const draftNodes: Record<NodeId, BoardNode> = {
+          ...doc.nodes,
+          [id]: updated,
+        }
+        const layoutUpdates = computeMindmapLayoutUpdates(draftNodes, updated.rootId, false)
+        get().commitPatch(
+          {
+            nodes: {
+              [id]: layoutUpdates[id] ?? updated,
+              ...layoutUpdates,
+            },
+          },
+          label,
+        )
+        return
+      }
+
       get().commitPatch({ nodes: { [id]: updated } }, label)
     },
 

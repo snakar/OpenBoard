@@ -411,6 +411,25 @@ export default function App() {
             }
             return
           }
+          if (e.key === 'Enter' && e.shiftKey) {
+            e.preventDefault()
+            if (selected.width < 360 || selected.height < 260) {
+              board.updateNode(
+                selected.id,
+                (curr) =>
+                  curr.type === 'mindmap'
+                    ? {
+                        ...curr,
+                        width: Math.max(curr.width, 360),
+                        height: Math.max(curr.height, 260),
+                      }
+                    : curr,
+                'Mindmap-Notiz öffnen',
+              )
+            }
+            ui.setMindmapNotesEditingNodeId(selected.id)
+            return
+          }
           if (e.key === 'Enter') {
             e.preventDefault()
             const sibId = board.addMindmapSibling(selected.id)

@@ -50,6 +50,8 @@ export type MindmapSide = 'right' | 'left'
 export interface MindmapNode extends BaseNode {
   type: 'mindmap'
   text: string
+  /** Optional rich multi-line Markdown notes (bullet lists, numbered lists, checklists) */
+  notes?: string
   color: CardColor
   rootId: NodeId
   parentId: NodeId | null

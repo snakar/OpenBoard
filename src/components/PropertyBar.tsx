@@ -1,4 +1,5 @@
 import {
+  AlignLeft,
   ArrowDownToLine,
   ArrowUpToLine,
   BookmarkPlus,
@@ -45,6 +46,7 @@ export function PropertyBar() {
   const selectNodes = useUIStore((s) => s.selectNodes)
   const clearSelection = useUIStore((s) => s.clearSelection)
   const setEditingNodeId = useUIStore((s) => s.setEditingNodeId)
+  const setMindmapNotesEditingNodeId = useUIStore((s) => s.setMindmapNotesEditingNodeId)
   const setEditingEdgeId = useUIStore((s) => s.setEditingEdgeId)
   const openPdfModal = useUIStore((s) => s.openPdfModal)
   const setSaveTemplateModalOpen = useUIStore((s) => s.setSaveTemplateModalOpen)
@@ -200,6 +202,35 @@ export function PropertyBar() {
       {/* Mindmap-specific controls */}
       {singleNode?.type === 'mindmap' && (
         <>
+          <button
+            id="mindmap-notes-btn"
+            type="button"
+            className={`ob-btn h-7 px-2 text-xs ${
+              singleNode.notes?.trim() ? 'ob-btn-active' : ''
+            }`}
+            title="Mehr Text, Aufzählungen & Checklisten im Knoten bearbeiten (Shift+Enter)"
+            onClick={() => {
+              if (singleNode.width < 360 || singleNode.height < 260) {
+                updateNode(
+                  singleNode.id,
+                  (curr) =>
+                    curr.type === 'mindmap'
+                      ? {
+                          ...curr,
+                          width: Math.max(curr.width, 360),
+                          height: Math.max(curr.height, 260),
+                        }
+                      : curr,
+                  'Mindmap-Notiz öffnen',
+                )
+              }
+              selectNodes([singleNode.id])
+              setMindmapNotesEditingNodeId(singleNode.id)
+            }}
+          >
+            <AlignLeft className="h-3.5 w-3.5" />
+            Text / Notiz
+          </button>
           <button
             type="button"
             className="ob-btn h-7 px-2 text-xs"
