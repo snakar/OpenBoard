@@ -49,7 +49,34 @@ function TemplateMiniPreview({
   return (
     <div className="overflow-hidden rounded-lg border border-(--ob-border) bg-(--ob-canvas-bg)">
       <svg viewBox={`0 0 ${W} ${H}`} className="block h-28 w-full">
-        {/* Edges */}
+        {/* Mindmap branch curves */}
+        {template.nodes.map((node) => {
+          if (node.type !== 'mindmap' || !node.parentId) return null
+          const parent = nodeMap.get(node.parentId)
+          if (!parent) return null
+          const pCx = parent.x + parent.width / 2
+          const cCx = node.x + node.width / 2
+          const goesRight = cCx >= pCx
+          const sx = (goesRight ? parent.x + parent.width : parent.x) * scale + ox
+          const sy = (parent.y + parent.height / 2) * scale + oy
+          const ex = (goesRight ? node.x : node.x + node.width) * scale + ox
+          const ey = (node.y + node.height / 2) * scale + oy
+          const span = Math.max(8, Math.abs(ex - sx) * 0.52)
+          const dir = goesRight ? 1 : -1
+          const c = getCardColorStyles(node.color, theme)
+          return (
+            <path
+              key={`mm_${parent.id}_${node.id}`}
+              d={`M ${sx} ${sy} C ${sx + dir * span} ${sy}, ${ex - dir * span} ${ey}, ${ex} ${ey}`}
+              fill="none"
+              stroke={c.accent}
+              strokeWidth={1.6}
+              strokeLinecap="round"
+            />
+          )
+        })}
+
+        {/* Standard Edges */}
         {template.edges.map((edge) => {
           const s = nodeMap.get(edge.sourceNodeId)
           const t = nodeMap.get(edge.targetNodeId)
@@ -80,7 +107,25 @@ function TemplateMiniPreview({
           const w = Math.max(10, node.width * scale)
           const h = Math.max(8, node.height * scale)
 
-          if (node.type === 'card' || node.type === 'mindmap') {
+          if (node.type === 'mindmap') {
+            const c = getCardColorStyles(node.color, theme)
+            const isRoot = node.parentId === null
+            return (
+              <rect
+                key={node.id}
+                x={x}
+                y={y}
+                width={w}
+                height={h}
+                rx={isRoot ? Math.min(8, h / 2) : 3.5}
+                fill={isRoot ? c.mindmapRootBg : c.mindmapBg}
+                stroke={isRoot ? c.mindmapRootBg : c.border}
+                strokeWidth={1.2}
+              />
+            )
+          }
+
+          if (node.type === 'card') {
             const c = getCardColorStyles(node.color, theme)
             return (
               <g key={node.id}>

@@ -19,10 +19,12 @@ import {
 import { createId } from '../utils/ids'
 import { PDR_PLUS_TEMPLATE } from './pdrPlus'
 import { LESSON_PLAN_TEMPLATE } from './lessonPlan'
+import { LESSON_CHAPTER_MINDMAP_TEMPLATE } from './lessonChapterMindmap'
 
 export const BUILT_IN_TEMPLATES: BoardTemplate[] = [
   PDR_PLUS_TEMPLATE,
   LESSON_PLAN_TEMPLATE,
+  LESSON_CHAPTER_MINDMAP_TEMPLATE,
 ]
 
 /**

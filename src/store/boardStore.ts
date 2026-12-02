@@ -806,6 +806,19 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
           ? branchColors[existingKids.length % branchColors.length]
           : parent.color
 
+      const leftCount =
+        parent.parentId === null
+          ? existingKids.filter((k) => k.side === 'left').length
+          : 0
+      const rightCount =
+        parent.parentId === null ? existingKids.length - leftCount : 0
+      const targetSide: MindmapNode['side'] =
+        parent.parentId === null
+          ? leftCount > 0 && leftCount < rightCount
+            ? 'left'
+            : 'right'
+          : parent.side
+
       const newChild: MindmapNode = {
         id: childId,
         type: 'mindmap',
@@ -815,9 +828,12 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
         parentId: parent.id,
         order: nextOrder,
         collapsed: false,
-        side: parent.side,
+        side: targetSide,
         isManuallyPositioned: false,
-        x: parent.x + parent.width + 72,
+        x:
+          targetSide === 'left'
+            ? parent.x - 168 - 72
+            : parent.x + parent.width + 72,
         y: parent.y,
         width: 168,
         height: 44,
