@@ -109,14 +109,18 @@ interface PdfNodeViewProps {
 export const PdfNodeView = memo(function PdfNodeView({ node }: PdfNodeViewProps) {
   const updateNode = useBoardStore((s) => s.updateNode)
   const openPdfModal = useUIStore((s) => s.openPdfModal)
+  const readOnlyMode = useUIStore((s) => s.readOnlyMode)
 
   const [thumbUrl, setThumbUrl] = useState<string | null>(null)
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [retryCount, setRetryCount] = useState(0)
+  const [localDisplayMode, setLocalDisplayMode] = useState<'inline' | 'thumbnail' | null>(null)
   const [activePage, setActivePage] = useState(node.currentPage || 1)
   const scrollRef = useRef<HTMLDivElement>(null)
 
-  const isInline = node.displayMode === 'inline'
+  const effectiveMode = readOnlyMode && localDisplayMode ? localDisplayMode : node.displayMode
+  const isInline = effectiveMode === 'inline'
 
   // Load thumbnail in Startseiten-Modus
   useEffect(() => {
@@ -137,7 +141,7 @@ export const PdfNodeView = memo(function PdfNodeView({ node }: PdfNodeViewProps)
     return () => {
       alive = false
     }
-  }, [node.assetId, isInline])
+  }, [node.assetId, isInline, retryCount])
 
   // Load full PDF document in Seitenmodus (Inline-Scroll)
   useEffect(() => {
@@ -148,7 +152,7 @@ export const PdfNodeView = memo(function PdfNodeView({ node }: PdfNodeViewProps)
         if (!alive) return
         setError(null)
         setPdfDoc(doc)
-        if (doc.numPages !== node.pageCount) {
+        if (!readOnlyMode && doc.numPages !== node.pageCount) {
           updateNode(
             node.id,
             (curr) =>
@@ -165,13 +169,17 @@ export const PdfNodeView = memo(function PdfNodeView({ node }: PdfNodeViewProps)
     return () => {
       alive = false
     }
-  }, [node.assetId, isInline, node.id, node.pageCount, updateNode])
+  }, [node.assetId, isInline, node.id, node.pageCount, readOnlyMode, updateNode, retryCount])
 
   const pageCount = pdfDoc?.numPages ?? node.pageCount
 
   const handleToggleMode = (e: React.MouseEvent) => {
     e.stopPropagation()
     const nextMode = isInline ? 'thumbnail' : 'inline'
+    if (readOnlyMode) {
+      setLocalDisplayMode(nextMode)
+      return
+    }
     updateNode(
       node.id,
       (curr) => {
@@ -258,8 +266,20 @@ export const PdfNodeView = memo(function PdfNodeView({ node }: PdfNodeViewProps)
 
       {/* PDF Body */}
       {error ? (
-        <div className="flex flex-1 items-center justify-center p-4 text-center text-xs text-red-500">
-          {error}
+        <div className="flex flex-1 flex-col items-center justify-center gap-2.5 p-4 text-center text-xs text-red-500">
+          <span>{error}</span>
+          <button
+            type="button"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation()
+              setError(null)
+              setRetryCount((c) => c + 1)
+            }}
+            className="ob-btn h-7 border border-(--ob-border-strong) px-3 text-xs text-(--ob-text)"
+          >
+            Erneut laden
+          </button>
         </div>
       ) : isInline ? (
         /* Mode 1: Seitenmodus (Inline-Scroll) */

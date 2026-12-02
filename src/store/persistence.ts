@@ -34,7 +34,10 @@ interface OpenBoardDB extends DBSchema {
     key: AssetId
     value: {
       id: AssetId
-      blob: Blob
+      /** Stored as ArrayBuffer to avoid Safari/WebKit Private-Mode Blob IndexedDB errors. */
+      data?: ArrayBuffer
+      /** Legacy Blob field preserved for existing local IndexedDB entries. */
+      blob?: Blob
       mimeType: string
       name: string
       createdAt: number
@@ -73,6 +76,37 @@ function getDB(): Promise<IDBPDatabase<OpenBoardDB>> {
   return dbPromise
 }
 
+async function getSafeDB(): Promise<IDBPDatabase<OpenBoardDB> | null> {
+  try {
+    return await getDB()
+  } catch {
+    return null
+  }
+}
+
+async function cacheAssetInIndexedDB(
+  id: AssetId,
+  blob: Blob,
+  name: string,
+): Promise<void> {
+  const db = await getSafeDB()
+  if (!db) return
+  try {
+    // Store raw ArrayBuffer instead of Blob/File: Safari Private Browsing throws
+    // "Error preparing Blob/File data to be stored in object store" for Blob values.
+    const data = await blob.arrayBuffer()
+    await db.put('assets', {
+      id,
+      data,
+      mimeType: blob.type || 'application/octet-stream',
+      name,
+      createdAt: Date.now(),
+    })
+  } catch {
+    // Ignore quota or strict private-mode IndexedDB failures; in-memory & cloud cache remain active.
+  }
+}
+
 function getActiveCloudUserId(): string | null {
   const auth = useAuthStore.getState()
   if (!auth.cloudEnabled || auth.localBypass || !auth.user) return null
@@ -92,8 +126,14 @@ export async function saveBoardDocument(doc: BoardDocument): Promise<void> {
     return
   }
 
-  const db = await getDB()
-  await db.put('boards', doc)
+  const db = await getSafeDB()
+  if (db) {
+    try {
+      await db.put('boards', doc)
+    } catch {
+      // Continue with cloud sync even if local IndexedDB write fails
+    }
+  }
 
   const cloudUserId = getActiveCloudUserId()
   if (cloudUserId) {
@@ -102,14 +142,20 @@ export async function saveBoardDocument(doc: BoardDocument): Promise<void> {
 }
 
 export async function loadBoardDocument(id: BoardId): Promise<BoardDocument | undefined> {
-  const db = await getDB()
+  const db = await getSafeDB()
   const cloudUserId = getActiveCloudUserId()
 
   if (cloudUserId) {
     try {
       const cloudDoc = await fetchCloudBoard(id)
       if (cloudDoc) {
-        await db.put('boards', cloudDoc)
+        if (db) {
+          try {
+            await db.put('boards', cloudDoc)
+          } catch {
+            // Ignore local cache write failure
+          }
+        }
         return cloudDoc
       }
     } catch {
@@ -117,12 +163,23 @@ export async function loadBoardDocument(id: BoardId): Promise<BoardDocument | un
     }
   }
 
-  return db.get('boards', id)
+  if (!db) return undefined
+  try {
+    return await db.get('boards', id)
+  } catch {
+    return undefined
+  }
 }
 
 export async function deleteBoardDocument(id: BoardId): Promise<void> {
-  const db = await getDB()
-  await db.delete('boards', id)
+  const db = await getSafeDB()
+  if (db) {
+    try {
+      await db.delete('boards', id)
+    } catch {
+      // Continue with cloud delete
+    }
+  }
 
   const cloudUserId = getActiveCloudUserId()
   if (cloudUserId) {
@@ -140,19 +197,24 @@ export async function listBoardSummaries(): Promise<BoardSummary[]> {
     }
   }
 
-  const db = await getDB()
-  const docs = await db.getAll('boards')
-  return docs
-    .map((doc) => ({
-      id: doc.meta.id,
-      title: doc.meta.title,
-      nodeCount: Object.keys(doc.nodes).length,
-      ownerId: doc.meta.ownerId,
-      isShared: doc.meta.isShared,
-      createdAt: doc.meta.createdAt,
-      updatedAt: doc.meta.updatedAt,
-    }))
-    .sort((a, b) => b.updatedAt - a.updatedAt)
+  const db = await getSafeDB()
+  if (!db) return []
+  try {
+    const docs = await db.getAll('boards')
+    return docs
+      .map((doc) => ({
+        id: doc.meta.id,
+        title: doc.meta.title,
+        nodeCount: Object.keys(doc.nodes).length,
+        ownerId: doc.meta.ownerId,
+        isShared: doc.meta.isShared,
+        createdAt: doc.meta.createdAt,
+        updatedAt: doc.meta.updatedAt,
+      }))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  } catch {
+    return []
+  }
 }
 
 export async function saveAssetBlob(
@@ -160,20 +222,14 @@ export async function saveAssetBlob(
   blob: Blob,
   name: string,
 ): Promise<void> {
-  const db = await getDB()
   blobCache.set(id, blob)
   const existingUrl = objectUrlCache.get(id)
   if (existingUrl) {
     URL.revokeObjectURL(existingUrl)
     objectUrlCache.delete(id)
   }
-  await db.put('assets', {
-    id,
-    blob,
-    mimeType: blob.type || 'application/octet-stream',
-    name,
-    createdAt: Date.now(),
-  })
+
+  await cacheAssetInIndexedDB(id, blob, name)
 
   const cloudUserId = getActiveCloudUserId()
   if (cloudUserId) {
@@ -185,11 +241,24 @@ export async function loadAssetBlob(id: AssetId): Promise<Blob | null> {
   const cached = blobCache.get(id)
   if (cached) return cached
 
-  const db = await getDB()
-  const record = await db.get('assets', id)
-  if (record) {
-    blobCache.set(id, record.blob)
-    return record.blob
+  const db = await getSafeDB()
+  if (db) {
+    try {
+      const record = await db.get('assets', id)
+      if (record) {
+        const restored = record.data
+          ? new Blob([record.data], {
+              type: record.mimeType || 'application/octet-stream',
+            })
+          : record.blob ?? null
+        if (restored) {
+          blobCache.set(id, restored)
+          return restored
+        }
+      }
+    } catch {
+      // Ignore IndexedDB read failures and fall through to cloud storage
+    }
   }
 
   const cloudUserId = getActiveCloudUserId()
@@ -198,13 +267,7 @@ export async function loadAssetBlob(id: AssetId): Promise<Blob | null> {
     const cloudBlob = await downloadCloudAsset(id)
     if (cloudBlob) {
       blobCache.set(id, cloudBlob)
-      await db.put('assets', {
-        id,
-        blob: cloudBlob,
-        mimeType: cloudBlob.type || 'application/octet-stream',
-        name: id,
-        createdAt: Date.now(),
-      })
+      void cacheAssetInIndexedDB(id, cloudBlob, id)
       return cloudBlob
     }
   }
@@ -223,8 +286,14 @@ export async function getAssetObjectUrl(id: AssetId): Promise<string | null> {
 }
 
 export async function saveCustomTemplate(template: BoardTemplate): Promise<void> {
-  const db = await getDB()
-  await db.put('templates', template)
+  const db = await getSafeDB()
+  if (db) {
+    try {
+      await db.put('templates', template)
+    } catch {
+      // Continue with cloud sync
+    }
+  }
 
   const cloudUserId = getActiveCloudUserId()
   if (cloudUserId) {
@@ -243,14 +312,25 @@ export async function loadCustomTemplates(): Promise<BoardTemplate[]> {
     }
   }
 
-  const db = await getDB()
-  const list = await db.getAll('templates')
-  return list.sort((a, b) => b.createdAt - a.createdAt)
+  const db = await getSafeDB()
+  if (!db) return []
+  try {
+    const list = await db.getAll('templates')
+    return list.sort((a, b) => b.createdAt - a.createdAt)
+  } catch {
+    return []
+  }
 }
 
 export async function deleteCustomTemplate(id: TemplateId): Promise<void> {
-  const db = await getDB()
-  await db.delete('templates', id)
+  const db = await getSafeDB()
+  if (db) {
+    try {
+      await db.delete('templates', id)
+    } catch {
+      // Continue with cloud delete
+    }
+  }
 
   const cloudUserId = getActiveCloudUserId()
   if (cloudUserId) {

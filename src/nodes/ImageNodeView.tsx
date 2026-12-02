@@ -13,15 +13,19 @@ export const ImageNodeView = memo(function ImageNodeView({ node }: ImageNodeView
 
   useEffect(() => {
     let alive = true
-    setMissing(false)
-    getAssetObjectUrl(node.assetId).then((url) => {
-      if (!alive) return
-      if (url) {
-        setSrc(url)
-      } else {
-        setMissing(true)
-      }
-    })
+    getAssetObjectUrl(node.assetId)
+      .then((url) => {
+        if (!alive) return
+        if (url) {
+          setMissing(false)
+          setSrc(url)
+        } else {
+          setMissing(true)
+        }
+      })
+      .catch(() => {
+        if (alive) setMissing(true)
+      })
     return () => {
       alive = false
     }
