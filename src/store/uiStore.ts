@@ -12,12 +12,15 @@ import { clampZoom, DEFAULT_GRID_SIZE } from '../canvas/geometry'
 
 const PREFS_KEY = 'openboard-ui-prefs-v1'
 
+export type CardEditorMode = 'visual' | 'markdown'
+
 interface StoredPrefs {
   theme: ThemeMode
   gridEnabled: boolean
   snapToGrid: boolean
   showMiniMap: boolean
   lastBoardId: string | null
+  cardEditorMode: CardEditorMode
 }
 
 function loadPrefs(): StoredPrefs {
@@ -31,6 +34,7 @@ function loadPrefs(): StoredPrefs {
         snapToGrid: parsed.snapToGrid ?? true,
         showMiniMap: parsed.showMiniMap ?? true,
         lastBoardId: parsed.lastBoardId ?? null,
+        cardEditorMode: parsed.cardEditorMode === 'markdown' ? 'markdown' : 'visual',
       }
     }
   } catch {
@@ -46,6 +50,7 @@ function loadPrefs(): StoredPrefs {
     snapToGrid: true,
     showMiniMap: true,
     lastBoardId: null,
+    cardEditorMode: 'visual',
   }
 }
 
@@ -76,6 +81,7 @@ interface UIStoreState {
   showMiniMap: boolean
   theme: ThemeMode
   lastBoardId: string | null
+  cardEditorMode: CardEditorMode
   clipboard: ClipboardData | null
   pdfModal: PdfModalState | null
   templateModalOpen: boolean
@@ -98,6 +104,7 @@ interface UIStoreState {
   toggleMiniMap: () => void
   toggleTheme: () => void
   setLastBoardId: (id: string) => void
+  setCardEditorMode: (mode: CardEditorMode) => void
   setClipboard: (data: ClipboardData | null) => void
   openPdfModal: (modal: PdfModalState) => void
   closePdfModal: () => void
@@ -125,6 +132,7 @@ export const useUIStore = create<UIStoreState>((set, get) => ({
   showMiniMap: initialPrefs.showMiniMap,
   theme: initialPrefs.theme,
   lastBoardId: initialPrefs.lastBoardId,
+  cardEditorMode: initialPrefs.cardEditorMode,
   clipboard: null,
   pdfModal: null,
   templateModalOpen: false,
@@ -202,6 +210,7 @@ export const useUIStore = create<UIStoreState>((set, get) => ({
         snapToGrid: s.snapToGrid,
         showMiniMap: s.showMiniMap,
         lastBoardId: s.lastBoardId,
+        cardEditorMode: s.cardEditorMode,
       })
       return { gridEnabled }
     }),
@@ -215,6 +224,7 @@ export const useUIStore = create<UIStoreState>((set, get) => ({
         snapToGrid,
         showMiniMap: s.showMiniMap,
         lastBoardId: s.lastBoardId,
+        cardEditorMode: s.cardEditorMode,
       })
       return { snapToGrid }
     }),
@@ -228,6 +238,7 @@ export const useUIStore = create<UIStoreState>((set, get) => ({
         snapToGrid: s.snapToGrid,
         showMiniMap,
         lastBoardId: s.lastBoardId,
+        cardEditorMode: s.cardEditorMode,
       })
       return { showMiniMap }
     }),
@@ -241,6 +252,7 @@ export const useUIStore = create<UIStoreState>((set, get) => ({
         snapToGrid: s.snapToGrid,
         showMiniMap: s.showMiniMap,
         lastBoardId: s.lastBoardId,
+        cardEditorMode: s.cardEditorMode,
       })
       return { theme }
     }),
@@ -253,8 +265,22 @@ export const useUIStore = create<UIStoreState>((set, get) => ({
       snapToGrid: s.snapToGrid,
       showMiniMap: s.showMiniMap,
       lastBoardId,
+      cardEditorMode: s.cardEditorMode,
     })
     set({ lastBoardId })
+  },
+
+  setCardEditorMode: (cardEditorMode) => {
+    const s = get()
+    persistPrefs({
+      theme: s.theme,
+      gridEnabled: s.gridEnabled,
+      snapToGrid: s.snapToGrid,
+      showMiniMap: s.showMiniMap,
+      lastBoardId: s.lastBoardId,
+      cardEditorMode,
+    })
+    set({ cardEditorMode })
   },
 
   setClipboard: (clipboard) => set({ clipboard }),

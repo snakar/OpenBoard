@@ -1,16 +1,33 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Bold, CheckSquare, Heading2, Italic, List, Pencil } from 'lucide-react'
+import rehypeRaw from 'rehype-raw'
+import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
+import {
+  Bold,
+  CheckSquare,
+  Code2,
+  Heading2,
+  Italic,
+  List,
+  Pencil,
+  Type,
+} from 'lucide-react'
 import type { CardNode, ThemeMode } from '../types/board'
 import { getCardColorStyles } from '../utils/colors'
 import { useBoardStore } from '../store/boardStore'
-import { useUIStore } from '../store/uiStore'
+import { useUIStore, type CardEditorMode } from '../store/uiStore'
+import { RichCardEditor } from '../components/RichCardEditor'
 
 interface CardNodeViewProps {
   node: CardNode
   isEditing: boolean
   theme: ThemeMode
+}
+
+const SANITIZE_SCHEMA = {
+  ...defaultSchema,
+  tagNames: [...(defaultSchema.tagNames ?? []), 'u', 'mark'],
 }
 
 function toggleMarkdownCheckbox(markdown: string, targetIndex: number): string {
@@ -37,50 +54,82 @@ export const CardNodeView = memo(function CardNodeView({
 }: CardNodeViewProps) {
   const updateNode = useBoardStore((s) => s.updateNode)
   const setEditingNodeId = useUIStore((s) => s.setEditingNodeId)
+  const cardEditorMode = useUIStore((s) => s.cardEditorMode)
+  const setCardEditorMode = useUIStore((s) => s.setCardEditorMode)
 
   const [draftTitle, setDraftTitle] = useState(node.title)
   const [draftContent, setDraftContent] = useState(node.content)
+  const draftRef = useRef({ title: node.title, content: node.content })
+  const wasEditingRef = useRef(isEditing)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const colors = getCardColorStyles(node.color, theme)
 
-  useEffect(() => {
-    setDraftTitle(node.title)
-    setDraftContent(node.content)
-  }, [node.title, node.content, isEditing])
-
-  useEffect(() => {
-    if (isEditing && textareaRef.current) {
-      textareaRef.current.focus()
-      const len = textareaRef.current.value.length
-      textareaRef.current.setSelectionRange(len, len)
-    }
-  }, [isEditing])
-
-  const commitDraft = () => {
-    if (draftTitle !== node.title || draftContent !== node.content) {
+  const saveDraftIfChanged = useCallback(() => {
+    const { title, content } = draftRef.current
+    if (title !== node.title || content !== node.content) {
       updateNode(
         node.id,
         (curr) =>
           curr.type === 'card'
-            ? { ...curr, title: draftTitle, content: draftContent }
+            ? { ...curr, title, content }
             : curr,
         'Karte bearbeiten',
       )
     }
-    setEditingNodeId(null)
+  }, [node.id, node.title, node.content, updateNode])
+
+  // Auto-save when clicking outside the card (isEditing flips true -> false)
+  // and sync draft when entering edit mode (false -> true)
+  useEffect(() => {
+    if (wasEditingRef.current && !isEditing) {
+      saveDraftIfChanged()
+    } else if (!wasEditingRef.current && isEditing) {
+      draftRef.current = { title: node.title, content: node.content }
+      setDraftTitle(node.title)
+      setDraftContent(node.content)
+    }
+    wasEditingRef.current = isEditing
+  }, [isEditing, node.title, node.content, saveDraftIfChanged])
+
+  useEffect(() => {
+    if (isEditing && cardEditorMode === 'markdown' && textareaRef.current) {
+      textareaRef.current.focus()
+      const len = textareaRef.current.value.length
+      textareaRef.current.setSelectionRange(len, len)
+    }
+  }, [isEditing, cardEditorMode])
+
+  const handleTitleChange = (next: string) => {
+    draftRef.current.title = next
+    setDraftTitle(next)
   }
 
-  const insertFormatting = (prefix: string, suffix = '', placeholder = '') => {
+  const handleContentChange = useCallback((next: string) => {
+    draftRef.current.content = next
+    setDraftContent(next)
+  }, [])
+
+  const commitDraft = useCallback(() => {
+    saveDraftIfChanged()
+    setEditingNodeId(null)
+  }, [saveDraftIfChanged, setEditingNodeId])
+
+  const handleSwitchMode = (nextMode: CardEditorMode) => {
+    if (nextMode === cardEditorMode) return
+    setCardEditorMode(nextMode)
+  }
+
+  const insertMarkdownSnippet = (prefix: string, suffix = '', placeholder = '') => {
     const ta = textareaRef.current
     if (!ta) return
     const start = ta.selectionStart
     const end = ta.selectionEnd
-    const selected = draftContent.slice(start, end) || placeholder
-    const next =
-      draftContent.slice(0, start) + prefix + selected + suffix + draftContent.slice(end)
-    setDraftContent(next)
+    const current = draftRef.current.content
+    const selected = current.slice(start, end) || placeholder
+    const next = current.slice(0, start) + prefix + selected + suffix + current.slice(end)
+    handleContentChange(next)
     requestAnimationFrame(() => {
       ta.focus()
       const cursorStart = start + prefix.length
@@ -116,128 +165,172 @@ export const CardNodeView = memo(function CardNodeView({
         }}
       >
         {isEditing ? (
-          <input
-            type="text"
-            value={draftTitle}
-            onChange={(e) => setDraftTitle(e.target.value)}
-            onMouseDown={(e) => e.stopPropagation()}
-            onKeyDown={(e) => {
-              e.stopPropagation()
-              if (e.key === 'Enter') {
-                textareaRef.current?.focus()
-              } else if (e.key === 'Escape') {
-                commitDraft()
-              }
-            }}
-            placeholder="Kartentitel…"
-            className="w-full bg-transparent text-sm font-semibold text-(--ob-text) outline-none placeholder:text-(--ob-text-muted)"
-          />
-        ) : (
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span
-              className="h-2 w-2 shrink-0 rounded-full"
-              style={{ backgroundColor: colors.accent }}
+          <>
+            <input
+              type="text"
+              value={draftTitle}
+              onChange={(e) => handleTitleChange(e.target.value)}
+              onMouseDown={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                e.stopPropagation()
+                if (e.key === 'Enter' && cardEditorMode === 'markdown') {
+                  textareaRef.current?.focus()
+                } else if (e.key === 'Escape') {
+                  commitDraft()
+                }
+              }}
+              placeholder="Kartentitel…"
+              className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-(--ob-text) outline-none placeholder:text-(--ob-text-muted)"
             />
-            <span className="truncate text-[13.5px] font-semibold tracking-tight text-(--ob-text)">
-              {node.title || 'Ohne Titel'}
-            </span>
-          </div>
-        )}
 
-        {!isEditing && (
-          <button
-            type="button"
-            title="Karte bearbeiten (Doppelklick)"
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation()
-              setEditingNodeId(node.id)
-            }}
-            className="ob-btn h-6 w-6 opacity-0 transition-opacity group-hover/node:opacity-100"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </button>
+            {/* Editor Mode Switch: Visuell (Word) | Markdown + Fertig */}
+            <div
+              className="flex shrink-0 items-center gap-1"
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center rounded-md bg-(--ob-surface)/75 p-0.5 ring-1 ring-(--ob-border)">
+                <button
+                  type="button"
+                  data-editor-mode="visual"
+                  title="Visueller Word-Editor (Icon-Bedienung)"
+                  onClick={() => handleSwitchMode('visual')}
+                  className={`ob-btn h-5 rounded px-1.5 text-[10.5px] ${
+                    cardEditorMode === 'visual' ? 'ob-btn-active' : ''
+                  }`}
+                >
+                  <Type className="h-3 w-3" />
+                  <span>Visuell</span>
+                </button>
+                <button
+                  type="button"
+                  data-editor-mode="markdown"
+                  title="Markdown-Quelltext bearbeiten"
+                  onClick={() => handleSwitchMode('markdown')}
+                  className={`ob-btn h-5 rounded px-1.5 text-[10.5px] ${
+                    cardEditorMode === 'markdown' ? 'ob-btn-active' : ''
+                  }`}
+                >
+                  <Code2 className="h-3 w-3" />
+                  <span>MD</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="ob-btn ob-btn-primary h-6 px-2 text-[11px]"
+                onClick={commitDraft}
+              >
+                Fertig
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <span
+                className="h-2 w-2 shrink-0 rounded-full"
+                style={{ backgroundColor: colors.accent }}
+              />
+              <span className="truncate text-[13.5px] font-semibold tracking-tight text-(--ob-text)">
+                {node.title || 'Ohne Titel'}
+              </span>
+            </div>
+            <button
+              type="button"
+              title="Karte bearbeiten (Doppelklick)"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation()
+                setEditingNodeId(node.id)
+              }}
+              className="ob-btn h-6 w-6 opacity-0 transition-opacity group-hover/node:opacity-100"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+          </>
         )}
       </div>
 
       {/* Card Body */}
       {isEditing ? (
-        <div
-          className="flex min-h-0 flex-1 flex-col"
-          onMouseDown={(e) => e.stopPropagation()}
-        >
-          {/* Quick Markdown toolbar */}
-          <div
-            className="flex shrink-0 items-center gap-0.5 border-b px-2 py-1"
-            style={{ borderColor: colors.border }}
-          >
-            <button
-              type="button"
-              className="ob-btn h-6 w-6"
-              title="Überschrift"
-              onClick={() => insertFormatting('## ', '', 'Überschrift')}
-            >
-              <Heading2 className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              className="ob-btn h-6 w-6"
-              title="Fett"
-              onClick={() => insertFormatting('**', '**', 'Fett')}
-            >
-              <Bold className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              className="ob-btn h-6 w-6"
-              title="Kursiv"
-              onClick={() => insertFormatting('*', '*', 'Kursiv')}
-            >
-              <Italic className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              className="ob-btn h-6 w-6"
-              title="Aufzählung"
-              onClick={() => insertFormatting('\n- ', '', 'Punkt')}
-            >
-              <List className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              className="ob-btn h-6 w-6"
-              title="Checkliste"
-              onClick={() => insertFormatting('\n- [ ] ', '', 'Aufgabe')}
-            >
-              <CheckSquare className="h-3.5 w-3.5" />
-            </button>
-            <div className="flex-1" />
-            <button
-              type="button"
-              className="ob-btn ob-btn-primary h-6 px-2 text-[11px]"
-              onClick={commitDraft}
-            >
-              Fertig
-            </button>
-          </div>
-          <textarea
-            ref={textareaRef}
-            value={draftContent}
-            onChange={(e) => setDraftContent(e.target.value)}
-            onWheel={(e) => {
-              if (!e.ctrlKey && !e.metaKey) e.stopPropagation()
-            }}
-            onKeyDown={(e) => {
-              e.stopPropagation()
-              if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'Enter')) {
-                e.preventDefault()
-                commitDraft()
-              }
-            }}
-            placeholder="Markdown eingeben: **Fett**, *Kursiv*, - [ ] Checkliste, ## Überschrift…"
-            className="ob-scroll min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-[12.5px] leading-relaxed text-(--ob-text) outline-none placeholder:text-(--ob-text-muted)"
+        cardEditorMode === 'visual' ? (
+          <RichCardEditor
+            key={`${node.id}:visual`}
+            initialMarkdown={draftContent}
+            borderColor={colors.border}
+            onChangeMarkdown={handleContentChange}
+            onCommit={commitDraft}
           />
-        </div>
+        ) : (
+          <div
+            className="flex min-h-0 flex-1 flex-col"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            {/* Quick Markdown toolbar */}
+            <div
+              className="flex shrink-0 items-center gap-0.5 border-b px-2 py-1"
+              style={{ borderColor: colors.border }}
+            >
+              <button
+                type="button"
+                className="ob-btn h-6 w-6"
+                title="Überschrift"
+                onClick={() => insertMarkdownSnippet('## ', '', 'Überschrift')}
+              >
+                <Heading2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                className="ob-btn h-6 w-6"
+                title="Fett"
+                onClick={() => insertMarkdownSnippet('**', '**', 'Fett')}
+              >
+                <Bold className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                className="ob-btn h-6 w-6"
+                title="Kursiv"
+                onClick={() => insertMarkdownSnippet('*', '*', 'Kursiv')}
+              >
+                <Italic className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                className="ob-btn h-6 w-6"
+                title="Aufzählung"
+                onClick={() => insertMarkdownSnippet('\n- ', '', 'Punkt')}
+              >
+                <List className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                className="ob-btn h-6 w-6"
+                title="Checkliste"
+                onClick={() => insertMarkdownSnippet('\n- [ ] ', '', 'Aufgabe')}
+              >
+                <CheckSquare className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <textarea
+              ref={textareaRef}
+              value={draftContent}
+              onChange={(e) => handleContentChange(e.target.value)}
+              onWheel={(e) => {
+                if (!e.ctrlKey && !e.metaKey) e.stopPropagation()
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation()
+                if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'Enter')) {
+                  e.preventDefault()
+                  commitDraft()
+                }
+              }}
+              placeholder="Markdown eingeben: **Fett**, *Kursiv*, - [ ] Checkliste, ## Überschrift…"
+              className="ob-scroll min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-[12.5px] leading-relaxed text-(--ob-text) outline-none placeholder:text-(--ob-text-muted)"
+            />
+          </div>
+        )
       ) : (
         <div
           ref={scrollRef}
@@ -247,6 +340,7 @@ export const CardNodeView = memo(function CardNodeView({
           {node.content.trim() ? (
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
+              rehypePlugins={[rehypeRaw, [rehypeSanitize, SANITIZE_SCHEMA]]}
               components={{
                 input(props) {
                   if (props.type === 'checkbox') {
@@ -300,7 +394,7 @@ export const CardNodeView = memo(function CardNodeView({
             </ReactMarkdown>
           ) : (
             <p className="text-xs italic text-(--ob-text-muted)">
-              Doppelklicken, um Text oder Markdown hinzuzufügen …
+              Doppelklicken, um Text hinzuzufügen …
             </p>
           )}
         </div>
