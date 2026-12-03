@@ -92,6 +92,37 @@ create policy "openboard_assets_select_active_guest_share"
     and public.is_asset_in_active_guest_share(storage.objects.name)
   );
 
+-- 2b. Storage-Upload-Policy für aktive Gast-Bearbeitungslinks (Bilder & PDFs hochladen)
+-- Erlaubt ausschließlich neue Datei-Uploads (INSERT, kein Überschreiben), solange mind. ein
+-- aktiver, nicht abgelaufener Gast-Link mit Berechtigung 'edit' existiert.
+create or replace function public.has_active_guest_edit_share()
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.board_share_links l
+    where l.require_auth = false
+      and l.access_level = 'edit'
+      and (l.expires_at is null or l.expires_at > now())
+  );
+$$;
+
+grant execute on function public.has_active_guest_edit_share() to anon, authenticated;
+
+drop policy if exists "openboard_assets_insert_active_guest_edit" on storage.objects;
+create policy "openboard_assets_insert_active_guest_edit"
+  on storage.objects
+  for insert
+  to anon
+  with check (
+    bucket_id = 'openboard-assets'
+    and public.has_active_guest_edit_share()
+  );
+
 -- 3. RPC: Freigabe-Link serverseitig prüfen & Board laden (prüft Ablaufdatum & Auth-Pflicht)
 create or replace function public.resolve_share_link(p_token text)
 returns jsonb

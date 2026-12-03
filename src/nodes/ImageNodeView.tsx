@@ -10,6 +10,7 @@ interface ImageNodeViewProps {
 export const ImageNodeView = memo(function ImageNodeView({ node }: ImageNodeViewProps) {
   const [src, setSrc] = useState<string | null>(null)
   const [missing, setMissing] = useState(false)
+  const [retryCount, setRetryCount] = useState(0)
 
   useEffect(() => {
     let alive = true
@@ -29,7 +30,7 @@ export const ImageNodeView = memo(function ImageNodeView({ node }: ImageNodeView
     return () => {
       alive = false
     }
-  }, [node.assetId])
+  }, [node.assetId, retryCount])
 
   return (
     <div
@@ -37,9 +38,21 @@ export const ImageNodeView = memo(function ImageNodeView({ node }: ImageNodeView
       style={{ boxShadow: 'var(--ob-shadow-sm)' }}
     >
       {missing ? (
-        <div className="flex flex-col items-center gap-1.5 p-4 text-center text-xs text-(--ob-text-muted)">
+        <div className="flex flex-col items-center gap-2 p-4 text-center text-xs text-(--ob-text-muted)">
           <ImageOff className="h-6 w-6 opacity-60" />
-          <span>Bilddatei nicht gefunden</span>
+          <span>Bilddatei konnte nicht geladen werden</span>
+          <button
+            type="button"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation()
+              setMissing(false)
+              setRetryCount((c) => c + 1)
+            }}
+            className="ob-btn h-7 border border-(--ob-border-strong) px-3 text-xs text-(--ob-text)"
+          >
+            Erneut laden
+          </button>
         </div>
       ) : !src ? (
         <div className="h-full w-full animate-pulse bg-(--ob-surface-subtle)" />

@@ -114,9 +114,21 @@ export const useAuthStore = create<AuthStoreState>((set) => ({
       if (!authSubscriptionAttached) {
         authSubscriptionAttached = true
         supabase.auth.onAuthStateChange((_event, session) => {
-          set({
-            user: mapSupabaseUser(session?.user ?? null),
-            loading: false,
+          const nextUser = mapSupabaseUser(session?.user ?? null)
+          set((state) => {
+            const cur = state.user
+            const unchanged =
+              cur === nextUser ||
+              (cur !== null &&
+                nextUser !== null &&
+                cur.id === nextUser.id &&
+                cur.email === nextUser.email &&
+                cur.name === nextUser.name &&
+                cur.avatarUrl === nextUser.avatarUrl)
+            return {
+              user: unchanged ? cur : nextUser,
+              loading: false,
+            }
           })
         })
       }

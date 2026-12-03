@@ -2,7 +2,7 @@ import type { BoardAssetMeta, NodeId, Point } from '../types/board'
 import { createId } from './ids'
 import { saveAssetBlob } from '../store/persistence'
 import { getPdfPageCountFromBlob } from '../pdf/pdfService'
-import { useBoardStore } from '../store/boardStore'
+import { flushPendingSave, useBoardStore } from '../store/boardStore'
 import { useUIStore } from '../store/uiStore'
 
 function readImageDimensions(blob: Blob): Promise<{ width: number; height: number }> {
@@ -27,6 +27,7 @@ export async function importMediaFiles(
   worldPosition: Point,
 ): Promise<NodeId[]> {
   const createdIds: NodeId[] = []
+  let cloudUploadError: string | null = null
   const boardStore = useBoardStore.getState()
   const uiStore = useUIStore.getState()
 
@@ -53,7 +54,8 @@ export async function importMediaFiles(
     try {
       if (isImage) {
         const dims = await readImageDimensions(file)
-        await saveAssetBlob(assetId, file, fileName)
+        const uploadRes = await saveAssetBlob(assetId, file, fileName)
+        if (uploadRes.cloudError) cloudUploadError = uploadRes.cloudError
         const meta: BoardAssetMeta = {
           id: assetId,
           name: fileName,
@@ -72,7 +74,8 @@ export async function importMediaFiles(
         } catch {
           pageCount = 1
         }
-        await saveAssetBlob(assetId, file, fileName)
+        const uploadRes = await saveAssetBlob(assetId, file, fileName)
+        if (uploadRes.cloudError) cloudUploadError = uploadRes.cloudError
         const meta: BoardAssetMeta = {
           id: assetId,
           name: fileName,
@@ -95,13 +98,28 @@ export async function importMediaFiles(
   }
 
   if (createdIds.length > 0) {
+    // Immediately flush boards.document -> 'assets' to Postgres so Storage RLS
+    // lets all collaborators download the newly uploaded file right away.
+    try {
+      await flushPendingSave()
+    } catch {
+      // Auto-save retry handles transient errors
+    }
+
     uiStore.selectNodes(createdIds)
-    uiStore.showToast(
-      createdIds.length === 1
-        ? 'Datei auf dem Board eingefügt'
-        : `${createdIds.length} Dateien auf dem Board eingefügt`,
-      'success',
-    )
+    if (cloudUploadError) {
+      uiStore.showToast(
+        `Datei lokal eingefügt, aber Cloud-Upload fehlgeschlagen: ${cloudUploadError}`,
+        'error',
+      )
+    } else {
+      uiStore.showToast(
+        createdIds.length === 1
+          ? 'Datei auf dem Board eingefügt'
+          : `${createdIds.length} Dateien auf dem Board eingefügt`,
+        'success',
+      )
+    }
   }
 
   return createdIds

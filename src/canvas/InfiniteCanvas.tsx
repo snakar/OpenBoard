@@ -42,6 +42,7 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
   const editingNodeId = useUIStore((s) => s.editingNodeId)
   const editingEdgeId = useUIStore((s) => s.editingEdgeId)
   const setEditingNodeId = useUIStore((s) => s.setEditingNodeId)
+  const collapsedMindmapIds = useUIStore((s) => s.collapsedMindmapIds)
   const openPdfModal = useUIStore((s) => s.openPdfModal)
   const gridEnabled = useUIStore((s) => s.gridEnabled)
   const snapToGrid = useUIStore((s) => s.snapToGrid)
@@ -126,8 +127,8 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
   }, [canvasContainerRef])
 
   const hiddenMindmapIds = useMemo(
-    () => getHiddenMindmapNodeIds(doc.nodes),
-    [doc.nodes],
+    () => getHiddenMindmapNodeIds(doc.nodes, collapsedMindmapIds),
+    [doc.nodes, collapsedMindmapIds],
   )
 
   const selectedNodeSet = useMemo(() => new Set(selectedNodeIds), [selectedNodeIds])
@@ -370,11 +371,12 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
         selectNodes(dragSelection)
       }
 
-      // Include descendants for dragged mindmap roots or collapsed mindmap nodes
+      // Include descendants for dragged mindmap roots or locally collapsed mindmap nodes
+      const localCollapsed = useUIStore.getState().collapsedMindmapIds
       const idsToMove = new Set<NodeId>(dragSelection)
       for (const id of dragSelection) {
         const n = currentNodes[id]
-        if (n?.type === 'mindmap' && (n.parentId === null || n.collapsed)) {
+        if (n?.type === 'mindmap' && (n.parentId === null || Boolean(localCollapsed[n.id]))) {
           for (const descId of getMindmapDescendants(currentNodes, id)) {
             idsToMove.add(descId)
           }

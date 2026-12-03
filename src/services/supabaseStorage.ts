@@ -132,11 +132,11 @@ export async function uploadCloudAsset(
   const bucket = getAppConfig().storageBucket
 
   const { error } = await supabase.storage.from(bucket).upload(assetId, blob, {
-    upsert: true,
+    upsert: false,
     contentType: blob.type || 'application/octet-stream',
   })
 
-  if (error) {
+  if (error && !/already exists|duplicate/i.test(error.message)) {
     throw new Error(`Datei-Upload zu Supabase Storage fehlgeschlagen: ${error.message}`)
   }
 }

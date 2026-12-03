@@ -46,10 +46,13 @@ export function getMindmapDescendants(
 
 export function getHiddenMindmapNodeIds(
   nodes: Record<NodeId, BoardNode>,
+  collapsedIds?: Readonly<Record<NodeId, true>>,
 ): Set<NodeId> {
   const hidden = new Set<NodeId>()
-  for (const node of Object.values(nodes)) {
-    if (node.type === 'mindmap' && node.collapsed) {
+  if (!collapsedIds) return hidden
+  for (const nodeId of Object.keys(collapsedIds)) {
+    const node = nodes[nodeId]
+    if (node && node.type === 'mindmap') {
       for (const descId of getMindmapDescendants(nodes, node.id)) {
         hidden.add(descId)
       }
@@ -61,15 +64,18 @@ export function getHiddenMindmapNodeIds(
 export function getHiddenDescendantCount(
   nodes: Record<NodeId, BoardNode>,
   nodeId: NodeId,
+  collapsedIds?: Readonly<Record<NodeId, true>>,
 ): number {
   const node = nodes[nodeId]
-  if (!node || node.type !== 'mindmap' || !node.collapsed) return 0
+  if (!node || node.type !== 'mindmap' || !collapsedIds?.[nodeId]) return 0
   return getMindmapDescendants(nodes, nodeId).length
 }
 
 /**
  * Computes clean, collision-free horizontal tree positions for a mindmap root.
  * Preserves nodes marked with `isManuallyPositioned` unless `resetManual` is true.
+ * Layout is computed over the full tree (independent of any user's local collapse state)
+ * so collapsing a branch never shifts shared coordinates for other collaborators.
  */
 export function computeMindmapLayoutUpdates(
   nodes: Record<NodeId, BoardNode>,
@@ -102,10 +108,6 @@ export function computeMindmapLayoutUpdates(
 
     const node = nodes[id]
     if (!isMindmapNode(node)) return 48
-    if (node.collapsed) {
-      heightCache.set(id, node.height)
-      return node.height
-    }
 
     const kids = childrenMap.get(id) ?? []
     if (kids.length === 0) {
@@ -127,7 +129,7 @@ export function computeMindmapLayoutUpdates(
   const now = Date.now()
 
   function placeChildren(parent: MindmapNode, side: 'right' | 'left', kids: MindmapNode[]) {
-    if (parent.collapsed || kids.length === 0) return
+    if (kids.length === 0) return
 
     let totalHeight = 0
     for (let i = 0; i < kids.length; i++) {

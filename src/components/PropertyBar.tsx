@@ -47,6 +47,7 @@ export function PropertyBar() {
   const clearSelection = useUIStore((s) => s.clearSelection)
   const setEditingNodeId = useUIStore((s) => s.setEditingNodeId)
   const setMindmapNotesEditingNodeId = useUIStore((s) => s.setMindmapNotesEditingNodeId)
+  const collapsedMindmapIds = useUIStore((s) => s.collapsedMindmapIds)
   const setEditingEdgeId = useUIStore((s) => s.setEditingEdgeId)
   const openPdfModal = useUIStore((s) => s.openPdfModal)
   const setSaveTemplateModalOpen = useUIStore((s) => s.setSaveTemplateModalOpen)
@@ -265,9 +266,10 @@ export function PropertyBar() {
             <button
               type="button"
               className="ob-btn h-7 px-2 text-xs"
+              title="Nur für deine eigene Ansicht ein- oder ausklappen"
               onClick={() => toggleMindmapCollapse(singleNode.id)}
             >
-              {singleNode.collapsed ? 'Ausklappen' : 'Einklappen'}
+              {collapsedMindmapIds[singleNode.id] ? 'Ausklappen' : 'Einklappen'}
             </button>
           )}
           <button

@@ -1078,13 +1078,11 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
         updatedAt: now,
       }
 
-      const uncollapsedParent: MindmapNode = parent.collapsed
-        ? { ...parent, collapsed: false, updatedAt: now }
-        : parent
+      // Ensure parent is expanded locally for the user adding the child
+      useUIStore.getState().expandMindmapNode(parent.id)
 
       const draftNodes: Record<NodeId, BoardNode> = {
         ...doc.nodes,
-        [parent.id]: uncollapsedParent,
         [childId]: newChild,
       }
 
@@ -1092,9 +1090,6 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
       const patchNodes: Record<NodeId, BoardNode> = {
         [childId]: layoutUpdates[childId] ?? newChild,
         ...layoutUpdates,
-      }
-      if (parent.collapsed) {
-        patchNodes[parent.id] = uncollapsedParent
       }
 
       get().commitPatch({ nodes: patchNodes }, 'Unterknoten hinzufügen')
@@ -1171,27 +1166,8 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
     },
 
     toggleMindmapCollapse: (nodeId) => {
-      const doc = get().document
-      const node = doc.nodes[nodeId]
-      if (!node || node.type !== 'mindmap') return
-
-      const toggled: MindmapNode = {
-        ...node,
-        collapsed: !node.collapsed,
-        updatedAt: Date.now(),
-      }
-      const draftNodes = { ...doc.nodes, [nodeId]: toggled }
-      const layoutUpdates = computeMindmapLayoutUpdates(draftNodes, node.rootId, false)
-
-      get().commitPatch(
-        {
-          nodes: {
-            ...layoutUpdates,
-            [nodeId]: toggled,
-          },
-        },
-        toggled.collapsed ? 'Zweig einklappen' : 'Zweig ausklappen',
-      )
+      // Collapse/expand is strictly a local per-user view state (never synced to other users)
+      useUIStore.getState().toggleMindmapCollapse(nodeId)
     },
 
     relayoutMindmap: (rootId, resetManual = true) => {

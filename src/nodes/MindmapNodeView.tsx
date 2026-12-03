@@ -74,6 +74,7 @@ export const MindmapNodeView = memo(function MindmapNodeView({
   const setEditingNodeId = useUIStore((s) => s.setEditingNodeId)
   const mindmapNotesEditingNodeId = useUIStore((s) => s.mindmapNotesEditingNodeId)
   const setMindmapNotesEditingNodeId = useUIStore((s) => s.setMindmapNotesEditingNodeId)
+  const collapsedMindmapIds = useUIStore((s) => s.collapsedMindmapIds)
   const cardEditorMode = useUIStore((s) => s.cardEditorMode)
   const setCardEditorMode = useUIStore((s) => s.setCardEditorMode)
   const selectNodes = useUIStore((s) => s.selectNodes)
@@ -81,10 +82,11 @@ export const MindmapNodeView = memo(function MindmapNodeView({
 
   const isRoot = node.parentId === null
   const isLeftBranch = !isRoot && node.side === 'left'
+  const isCollapsed = Boolean(collapsedMindmapIds[node.id])
   const colors = getCardColorStyles(node.color, theme)
   const children = getMindmapChildren(nodes, node.id)
   const childCount = children.length
-  const hiddenCount = getHiddenDescendantCount(nodes, node.id)
+  const hiddenCount = getHiddenDescendantCount(nodes, node.id, collapsedMindmapIds)
   const hasLeftChildren = isRoot && children.some((c) => c.side === 'left')
   const hasRightChildren = isRoot && children.some((c) => c.side !== 'left')
   const isBilateralRoot = hasLeftChildren && hasRightChildren
@@ -372,17 +374,17 @@ export const MindmapNodeView = memo(function MindmapNodeView({
   const collapseButton = childCount > 0 && (
     <button
       type="button"
-      title={node.collapsed ? 'Unterknoten ausklappen' : 'Unterknoten einklappen'}
+      title={isCollapsed ? 'Unterknoten ausklappen (nur für dich)' : 'Unterknoten einklappen (nur für dich)'}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={handleToggleCollapse}
       className={`absolute ${collapsePositionClass} z-10 flex h-5 min-w-5 items-center justify-center gap-0.5 rounded-full border px-1 text-[10px] font-semibold shadow-xs transition-transform hover:scale-110`}
       style={{
-        backgroundColor: node.collapsed ? colors.accent : 'var(--ob-surface)',
-        borderColor: node.collapsed ? colors.accent : colors.border,
-        color: node.collapsed ? '#ffffff' : 'var(--ob-text-secondary)',
+        backgroundColor: isCollapsed ? colors.accent : 'var(--ob-surface)',
+        borderColor: isCollapsed ? colors.accent : colors.border,
+        color: isCollapsed ? '#ffffff' : 'var(--ob-text-secondary)',
       }}
     >
-      {node.collapsed ? (
+      {isCollapsed ? (
         <>
           {isLeftBranch ? (
             <ChevronLeft className="h-2.5 w-2.5" />

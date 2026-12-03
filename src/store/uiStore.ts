@@ -77,6 +77,8 @@ interface UIStoreState {
   editingNodeId: NodeId | null
   mindmapNotesEditingNodeId: NodeId | null
   editingEdgeId: EdgeId | null
+  /** Local per-user collapsed mindmap branch IDs (intentionally NOT synced to peers) */
+  collapsedMindmapIds: Record<NodeId, true>
   gridEnabled: boolean
   snapToGrid: boolean
   gridSize: number
@@ -106,6 +108,9 @@ interface UIStoreState {
   setEditingNodeId: (id: NodeId | null) => void
   setMindmapNotesEditingNodeId: (id: NodeId | null) => void
   setEditingEdgeId: (id: EdgeId | null) => void
+  toggleMindmapCollapse: (id: NodeId) => void
+  expandMindmapNode: (id: NodeId) => void
+  clearCollapsedMindmapIds: () => void
   toggleGrid: () => void
   toggleSnapToGrid: () => void
   toggleMiniMap: () => void
@@ -137,6 +142,7 @@ export const useUIStore = create<UIStoreState>((set, get) => ({
   editingNodeId: null,
   mindmapNotesEditingNodeId: null,
   editingEdgeId: null,
+  collapsedMindmapIds: {},
   gridEnabled: initialPrefs.gridEnabled,
   snapToGrid: initialPrefs.snapToGrid,
   gridSize: DEFAULT_GRID_SIZE,
@@ -231,6 +237,27 @@ export const useUIStore = create<UIStoreState>((set, get) => ({
 
   setEditingEdgeId: (editingEdgeId) =>
     set({ editingEdgeId, editingNodeId: null, mindmapNotesEditingNodeId: null }),
+
+  toggleMindmapCollapse: (id) =>
+    set((s) => {
+      const next = { ...s.collapsedMindmapIds }
+      if (next[id]) {
+        delete next[id]
+      } else {
+        next[id] = true
+      }
+      return { collapsedMindmapIds: next }
+    }),
+
+  expandMindmapNode: (id) =>
+    set((s) => {
+      if (!s.collapsedMindmapIds[id]) return s
+      const next = { ...s.collapsedMindmapIds }
+      delete next[id]
+      return { collapsedMindmapIds: next }
+    }),
+
+  clearCollapsedMindmapIds: () => set({ collapsedMindmapIds: {} }),
 
   toggleGrid: () =>
     set((s) => {

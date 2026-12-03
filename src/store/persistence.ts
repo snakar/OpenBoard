@@ -221,7 +221,7 @@ export async function saveAssetBlob(
   id: AssetId,
   blob: Blob,
   name: string,
-): Promise<void> {
+): Promise<{ cloudUploaded: boolean; cloudError?: string }> {
   blobCache.set(id, blob)
   const existingUrl = objectUrlCache.get(id)
   if (existingUrl) {
@@ -232,10 +232,30 @@ export async function saveAssetBlob(
   await cacheAssetInIndexedDB(id, blob, name)
 
   const cloudUserId = getActiveCloudUserId()
-  if (cloudUserId) {
-    await uploadCloudAsset(id, blob)
+  const activeShare = useUIStore.getState().activeShareSession
+  const shouldUploadCloud =
+    Boolean(cloudUserId) ||
+    Boolean(activeShare && activeShare.accessLevel === 'edit')
+
+  if (shouldUploadCloud) {
+    try {
+      await uploadCloudAsset(id, blob)
+      return { cloudUploaded: true }
+    } catch (err) {
+      return {
+        cloudUploaded: false,
+        cloudError:
+          err instanceof Error
+            ? err.message
+            : 'Datei konnte nicht in den Cloud-Speicher hochgeladen werden.',
+      }
+    }
   }
+
+  return { cloudUploaded: false }
 }
+
+const CLOUD_ASSET_RETRY_DELAYS_MS = [0, 450, 1000, 2000]
 
 export async function loadAssetBlob(id: AssetId): Promise<Blob | null> {
   const cached = blobCache.get(id)
@@ -264,11 +284,18 @@ export async function loadAssetBlob(id: AssetId): Promise<Blob | null> {
   const cloudUserId = getActiveCloudUserId()
   const activeShare = useUIStore.getState().activeShareSession
   if (cloudUserId || activeShare) {
-    const cloudBlob = await downloadCloudAsset(id)
-    if (cloudBlob) {
-      blobCache.set(id, cloudBlob)
-      void cacheAssetInIndexedDB(id, cloudBlob, id)
-      return cloudBlob
+    // Retry with short backoff in case a peer just broadcasted a freshly uploaded
+    // image/PDF node milliseconds before Postgres committed the asset reference for Storage RLS.
+    for (const delay of CLOUD_ASSET_RETRY_DELAYS_MS) {
+      if (delay > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, delay))
+      }
+      const cloudBlob = await downloadCloudAsset(id)
+      if (cloudBlob) {
+        blobCache.set(id, cloudBlob)
+        void cacheAssetInIndexedDB(id, cloudBlob, id)
+        return cloudBlob
+      }
     }
   }
 

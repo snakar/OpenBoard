@@ -117,7 +117,7 @@ export default function App() {
     const w = el?.clientWidth ?? window.innerWidth
     const h = el?.clientHeight ?? window.innerHeight
     const nodes = useBoardStore.getState().document.nodes
-    const hidden = getHiddenMindmapNodeIds(nodes)
+    const hidden = getHiddenMindmapNodeIds(nodes, useUIStore.getState().collapsedMindmapIds)
     const visible = Object.values(nodes).filter((n) => !hidden.has(n.id))
     const nextVp = computeFitViewport(visible, w, h)
     useUIStore.getState().setViewport(nextVp)
@@ -244,14 +244,29 @@ export default function App() {
 
   const shareSessionBoardId = activeShareSession?.boardId ?? null
   const shareSessionLabel = activeShareSession?.label ?? ''
+  const authUserId = authUser?.id ?? null
+  const authUserEmail = authUser?.email ?? ''
+  const authUserName = authUser?.name ?? ''
+  const authUserColor = authUser?.color ?? '#2563eb'
+  const authUserAvatar = authUser?.avatarUrl
 
   // Keep ?board=<id> synced in URL and maintain Supabase Realtime collaboration channel
   useEffect(() => {
     if (!initialized) return
 
+    const stableAuthUser: AuthUser | null = authUserId
+      ? {
+          id: authUserId,
+          email: authUserEmail,
+          name: authUserName,
+          avatarUrl: authUserAvatar,
+          color: authUserColor,
+        }
+      : null
+
     if (shareSessionBoardId && cloudEnabled) {
       const clientId = getRealtimeClientId()
-      const realtimeUser: AuthUser = authUser ?? {
+      const realtimeUser: AuthUser = stableAuthUser ?? {
         id: `guest_${clientId.slice(-6)}`,
         email: '',
         name: shareSessionLabel || 'Gast',
@@ -260,7 +275,7 @@ export default function App() {
       connectBoardRealtime({
         boardId: shareSessionBoardId,
         user: realtimeUser,
-        isAuthenticated: Boolean(authUser),
+        isAuthenticated: Boolean(stableAuthUser),
         onRemotePatch: applyRemotePatch,
         onRemoteDocument: mergeRemoteDocument,
         onConnected: () => {
@@ -272,7 +287,7 @@ export default function App() {
       }
     }
 
-    if (canLoadNormalWorkspace && cloudEnabled && authUser && !localBypass) {
+    if (canLoadNormalWorkspace && cloudEnabled && stableAuthUser && !localBypass) {
       const url = new URL(window.location.href)
       if (url.searchParams.get('board') !== activeBoardId) {
         url.searchParams.set('board', activeBoardId)
@@ -280,7 +295,7 @@ export default function App() {
       }
       connectBoardRealtime({
         boardId: activeBoardId,
-        user: authUser,
+        user: stableAuthUser,
         isAuthenticated: true,
         onRemotePatch: applyRemotePatch,
         onRemoteDocument: mergeRemoteDocument,
@@ -301,7 +316,11 @@ export default function App() {
     shareSessionLabel,
     canLoadNormalWorkspace,
     cloudEnabled,
-    authUser,
+    authUserId,
+    authUserEmail,
+    authUserName,
+    authUserAvatar,
+    authUserColor,
     localBypass,
     activeBoardId,
     applyRemotePatch,
@@ -439,7 +458,7 @@ export default function App() {
 
       if (mod && key === 'a') {
         e.preventDefault()
-        const hidden = getHiddenMindmapNodeIds(board.document.nodes)
+        const hidden = getHiddenMindmapNodeIds(board.document.nodes, ui.collapsedMindmapIds)
         const allIds = Object.keys(board.document.nodes).filter((id) => !hidden.has(id))
         ui.selectNodes(allIds)
         return
