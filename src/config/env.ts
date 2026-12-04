@@ -56,11 +56,10 @@ export function getAppConfig(): AppConfig {
       import.meta.env.VITE_OIDC_LABEL as string | undefined,
     ) || 'Authentik SSO'
 
-  const oidcScopes =
-    readVar(
-      rt.OPENBOARD_OIDC_SCOPES,
-      import.meta.env.VITE_OIDC_SCOPES as string | undefined,
-    ) || 'openid email profile'
+  const oidcScopes = readVar(
+    rt.OPENBOARD_OIDC_SCOPES,
+    import.meta.env.VITE_OIDC_SCOPES as string | undefined,
+  )
 
   const storageBucket =
     readVar(

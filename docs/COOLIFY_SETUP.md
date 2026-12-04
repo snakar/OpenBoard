@@ -11,9 +11,12 @@ Diese Anleitung richtet **OpenBoard** als Container in **Coolify** ein – inklu
 ## 1. Supabase in Coolify vorbereiten
 
 1. Deploye in Coolify den **Supabase**-Service (One-Click Service in Coolify) und vergib eine HTTPS-Domain, z. B. `https://supabase.deine-domain.de`.
-2. Öffne **Supabase Studio → SQL Editor** und führe nacheinander diese beiden Skripte aus:
+2. Öffne **Supabase Studio → SQL Editor** und führe nacheinander diese Skripte aus:
    1. [001_openboard_schema.sql](../supabase/migrations/001_openboard_schema.sql) – Tabellen `public.boards`, `public.templates`, privater Storage-Bucket `openboard-assets` & Realtime.
    2. [002_board_share_links.sql](../supabase/migrations/002_board_share_links.sql) – zeitlich begrenzte Linkfreigaben (festes Ablaufdatum, Widerruf, Lesen/Bearbeiten, Gast- oder Authentik-Links & Freigabe-Übersicht).
+   3. [003_guest_edit_uploads.sql](../supabase/migrations/003_guest_edit_uploads.sql) – Gast-Uploads bei bearbeitbaren Freigabelinks.
+   4. [004_template_scopes_dsn.sql](../supabase/migrations/004_template_scopes_dsn.sql) – Rollenbasierte Vorlagen-Verwaltung (Global / Studienseminar-DSN / Privat) inkl. RLS.
+   5. [005_oidc_custom_claims_allowlist.sql](../supabase/migrations/005_oidc_custom_claims_allowlist.sql) – schaltet die Authentik-Claims (`dsn`, `openboard-admin`, `groups`) in `auth.custom_oauth_providers.custom_claims_allowlist` frei.
 3. Prüfe in den **Environment Variables** deines Supabase-Stacks in Coolify:
    ```env
    GOTRUE_SITE_URL=https://board.deine-domain.de
@@ -37,7 +40,7 @@ Diese Anleitung richtet **OpenBoard** als Container in **Coolify** ein – inklu
      https://supabase.deine-domain.de/auth/v1/callback
      ```
    - **Signing Key:** einen RSA-Key (z. B. `authentik Self-signed Certificate`) auswählen
-   - **Scopes:** `openid`, `email`, `profile`
+   - **Scopes:** `openid`, `email`, `profile` *(inkl. optionalem Scope-Mapping für `dsn` & `openboard-admin` – am einfachsten unter Scope-Name `profile` anlegen und **„Include claims in id_token“** aktiv lassen; bei eigenem Scope-Namen diesen ebenfalls unten in `scopes` eintragen)*
 2. **Applications → Applications → Create**:
    - **Name:** `OpenBoard`, **Slug:** `openboard`
    - **Provider:** den eben erstellten Provider wählen
@@ -49,7 +52,9 @@ Diese Anleitung richtet **OpenBoard** als Container in **Coolify** ein – inklu
 
 ### B. Authentik einmalig in Self-Hosted Supabase registrieren (Custom OIDC)
 
-Da Self-Hosted Supabase Studio noch kein eigenes UI-Formular für Custom OIDC besitzt, wird Authentik **einmalig per `curl`-Befehl** über die Supabase Auth Admin-API eingetragen. Custom OIDC ist ab **Supabase Auth `v2.196.0`** standardmäßig aktiviert (`GOTRUE_CUSTOM_OAUTH_ENABLED=true`).
+Da Self-Hosted Supabase Studio noch kein eigenes UI-Formular für Custom OIDC besitzt, wird Authentik **einmalig per `curl`-Befehl** über die Supabase Auth Admin-API eingetragen. Custom OIDC mit `custom_claims_allowlist` ist ab **Supabase Auth `v2.192.0`** (empfohlen `v2.196.0`+) verfügbar (`GOTRUE_CUSTOM_OAUTH_ENABLED=true`).
+
+> **Wichtig für `dsn`, `openboard-admin` & `groups`:** Supabase Auth verwirft bei Custom-OIDC-Providern standardmäßig **alle** benutzerdefinierten Claims, sofern sie nicht explizit in `custom_claims_allowlist` eingetragen sind!
 
 *(Falls dein Coolify-Supabase-Stack ein älteres `supabase/gotrue`-Image nutzt, ändere im Supabase-Compose-File unter `supabase-auth` das Image einfach auf `supabase/gotrue:v2.196.0` oder neuer und starte den Stack neu.)*
 
@@ -67,11 +72,26 @@ curl -X POST "https://supabase.deine-domain.de/auth/v1/admin/custom-providers" \
     "client_id": "<deine-authentik-client-id>",
     "client_secret": "<dein-authentik-client-secret>",
     "issuer": "https://auth.deine-domain.de/application/o/openboard/",
-    "scopes": ["openid", "profile", "email"]
+    "scopes": ["openid", "profile", "email"],
+    "custom_claims_allowlist": ["dsn", "openboard-admin", "groups"]
   }'
 ```
 
-Alternativ liegt genau dieser Befehl fertig als Skript in [scripts/register-authentik-oidc.sh](../scripts/register-authentik-oidc.sh).
+**Falls `custom:authentik` bereits existiert**, reicht ein kurzes `PUT`-Update (alternativ erledigt Migration `005_oidc_custom_claims_allowlist.sql` das direkt in SQL):
+
+```bash
+curl -X PUT "https://supabase.deine-domain.de/auth/v1/admin/custom-providers/custom:authentik" \
+  -H "apikey: <dein-SERVICE_ROLE_KEY>" \
+  -H "Authorization: Bearer <dein-SERVICE_ROLE_KEY>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "custom_claims_allowlist": ["dsn", "openboard-admin", "groups"]
+  }'
+```
+
+*(Nach dem Freischalten einmal in OpenBoard **Abmelden** und neu über Authentik anmelden, damit Supabase Auth die Claims ins Nutzerprofil übernimmt.)*
+
+Alternativ liegt genau dieser Befehl (inkl. automatischem Update-Fallback) fertig als Skript in [scripts/register-authentik-oidc.sh](../scripts/register-authentik-oidc.sh).
 
 Setze danach bei OpenBoard in Coolify:
 ```env

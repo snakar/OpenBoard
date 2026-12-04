@@ -251,6 +251,7 @@ export function TemplateModal({ getViewportCenterWorld }: TemplateModalProps) {
   const authUser = useAuthStore((s) => s.user)
   const cloudEnabled = useAuthStore((s) => s.cloudEnabled)
   const localBypass = useAuthStore((s) => s.localBypass)
+  const refreshServerProfile = useAuthStore((s) => s.refreshServerProfile)
 
   const isCloud = Boolean(cloudEnabled && authUser && !localBypass)
   const isGlobalAdmin = Boolean(isCloud && authUser?.isGlobalAdmin)
@@ -267,9 +268,12 @@ export function TemplateModal({ getViewportCenterWorld }: TemplateModalProps) {
 
   useEffect(() => {
     if (open) {
+      if (isCloud) {
+        void refreshServerProfile()
+      }
       void refreshTemplates()
     }
-  }, [open, refreshTemplates])
+  }, [open, isCloud, refreshServerProfile, refreshTemplates])
 
   // Visible templates filtered by OIDC DSN on client as well (mirrors Postgres RLS)
   const templates = useMemo(() => {

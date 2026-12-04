@@ -84,6 +84,27 @@ function normalizeGroups(raw: unknown): string[] {
   return []
 }
 
+function pickActiveOidcIdentity(user: User) {
+  const appMeta = asRecord(user.app_metadata)
+  const activeProvider =
+    typeof appMeta.provider === 'string' && appMeta.provider !== 'email'
+      ? appMeta.provider
+      : null
+
+  const oidcIdentities = (user.identities ?? []).filter((id) => id.provider !== 'email')
+  if (oidcIdentities.length === 0) return null
+
+  return [...oidcIdentities].sort((a, b) => {
+    const aMatch = activeProvider && a.provider === activeProvider ? 0 : 1
+    const bMatch = activeProvider && b.provider === activeProvider ? 0 : 1
+    if (aMatch !== bMatch) return aMatch - bMatch
+
+    const aTime = Date.parse(a.last_sign_in_at ?? a.updated_at ?? '') || 0
+    const bTime = Date.parse(b.last_sign_in_at ?? b.updated_at ?? '') || 0
+    return bTime - aTime
+  })[0]
+}
+
 function extractOidcClaims(user: User): {
   dsn: string | null
   isSiteAdmin: boolean
@@ -93,27 +114,22 @@ function extractOidcClaims(user: User): {
   const userMeta = asRecord(user.user_metadata)
   const userCustom = asRecord(userMeta.custom_claims)
   const appMeta = asRecord(user.app_metadata)
+  const appCustom = asRecord(appMeta.custom_claims)
 
-  // Inspect OIDC provider identity_data (non-email provider) where GoTrue stores raw provider claims
+  // Inspect active OIDC provider identity_data where GoTrue stores raw IdP & custom_claims
+  const oidcIdentity = pickActiveOidcIdentity(user)
   let identityMerged: Record<string, unknown> = {}
-  const oidcIdentity = (user.identities ?? []).find((id) => id.provider !== 'email')
   if (oidcIdentity?.identity_data) {
     const idData = asRecord(oidcIdentity.identity_data)
     const idCustom = asRecord(idData.custom_claims)
     identityMerged = { ...idData, ...idCustom }
   }
 
-  const hasIdentityOidcKeys =
-    'dsn' in identityMerged ||
-    'DSN' in identityMerged ||
-    'openboard-admin' in identityMerged ||
-    'openboard_admin' in identityMerged ||
-    'groups' in identityMerged ||
-    'custom_claims' in asRecord(oidcIdentity?.identity_data)
-
-  const merged: Record<string, unknown> = hasIdentityOidcKeys
-    ? { ...identityMerged, ...appMeta }
-    : { ...userMeta, ...userCustom, ...identityMerged, ...appMeta }
+  // When an OIDC identity is present, rely on identity_data + app_metadata so revoked
+  // claims cannot linger via GoTrue's additive raw_user_meta_data merge.
+  const merged: Record<string, unknown> = oidcIdentity
+    ? { ...identityMerged, ...appMeta, ...appCustom }
+    : { ...userMeta, ...userCustom, ...appMeta, ...appCustom }
 
   const rawDsn =
     merged.dsn ?? merged.DSN ?? merged.dienststellennummer ?? merged.dienststelle
@@ -406,12 +422,16 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
     url.searchParams.delete('code')
     url.searchParams.delete('state')
 
+    const oauthOptions: { redirectTo: string; scopes?: string } = {
+      redirectTo: url.toString(),
+    }
+    if (cfg.oidcScopes) {
+      oauthOptions.scopes = cfg.oidcScopes
+    }
+
     const { error } = await supabase.auth.signInWithOAuth({
       provider: cfg.oidcProvider as Provider,
-      options: {
-        redirectTo: url.toString(),
-        scopes: cfg.oidcScopes,
-      },
+      options: oauthOptions,
     })
 
     if (error) {
