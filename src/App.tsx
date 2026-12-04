@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Clock, Link2Off } from 'lucide-react'
 import type { BoardNode } from './types/board'
 import { flushPendingSave, useBoardStore } from './store/boardStore'
 import { useUIStore } from './store/uiStore'
 import { useAuthStore, type AuthUser } from './store/authStore'
 import {
+  broadcastLocalActivity,
+  broadcastLocalViewport,
   connectBoardRealtime,
   disconnectBoardRealtime,
   getRealtimeClientId,
@@ -19,16 +21,35 @@ import { TopBar } from './components/TopBar'
 import { FloatingToolbar } from './components/FloatingToolbar'
 import { PropertyBar } from './components/PropertyBar'
 import { BottomControls } from './components/BottomControls'
-import { TemplateModal } from './components/TemplateModal'
-import { SaveTemplateModal } from './components/SaveTemplateModal'
-import { ShareModal } from './components/ShareModal'
-import { SharedOverviewModal } from './components/SharedOverviewModal'
-import { ShortcutsModal } from './components/ShortcutsModal'
+import { BoardSearchBar } from './components/BoardSearchBar'
 import { Toast } from './components/Toast'
 import { AuthGate } from './components/AuthGate'
-import { PdfViewerModal } from './pdf/PdfViewerModal'
 import { importMediaFiles } from './utils/fileImport'
 import { formatDateTimeDE } from './utils/dateFormat'
+
+const TemplateModal = lazy(() =>
+  import('./components/TemplateModal').then((m) => ({ default: m.TemplateModal })),
+)
+const SaveTemplateModal = lazy(() =>
+  import('./components/SaveTemplateModal').then((m) => ({ default: m.SaveTemplateModal })),
+)
+const ShareModal = lazy(() =>
+  import('./components/ShareModal').then((m) => ({ default: m.ShareModal })),
+)
+const SharedOverviewModal = lazy(() =>
+  import('./components/SharedOverviewModal').then((m) => ({
+    default: m.SharedOverviewModal,
+  })),
+)
+const ShortcutsModal = lazy(() =>
+  import('./components/ShortcutsModal').then((m) => ({ default: m.ShortcutsModal })),
+)
+const ExportModal = lazy(() =>
+  import('./components/ExportModal').then((m) => ({ default: m.ExportModal })),
+)
+const PdfViewerModal = lazy(() =>
+  import('./pdf/PdfViewerModal').then((m) => ({ default: m.PdfViewerModal })),
+)
 
 const GUEST_COLORS = ['#0891b2', '#7c3aed', '#059669', '#d97706', '#e11d48', '#2563eb']
 
@@ -77,6 +98,16 @@ export default function App() {
   const activeShareSession = useUIStore((s) => s.activeShareSession)
   const setActiveShareSession = useUIStore((s) => s.setActiveShareSession)
   const setLastBoardId = useUIStore((s) => s.setLastBoardId)
+  const selectedNodeIds = useUIStore((s) => s.selectedNodeIds)
+  const editingNodeId = useUIStore((s) => s.editingNodeId)
+  const viewport = useUIStore((s) => s.viewport)
+  const templateModalOpen = useUIStore((s) => s.templateModalOpen)
+  const saveTemplateModalOpen = useUIStore((s) => s.saveTemplateModalOpen)
+  const shareModalOpen = useUIStore((s) => s.shareModalOpen)
+  const sharedOverviewOpen = useUIStore((s) => s.sharedOverviewOpen)
+  const shortcutsOpen = useUIStore((s) => s.shortcutsOpen)
+  const exportModalOpen = useUIStore((s) => s.exportModalOpen)
+  const pdfModal = useUIStore((s) => s.pdfModal)
 
   const requiresLogin =
     shareToken !== null
@@ -249,10 +280,26 @@ export default function App() {
   const authUserName = authUser?.name ?? ''
   const authUserColor = authUser?.color ?? '#2563eb'
   const authUserAvatar = authUser?.avatarUrl
+  const collaboratorCount = useRealtimeStore((s) => s.collaborators.length)
 
   // Keep ?board=<id> synced in URL and maintain Supabase Realtime collaboration channel
   useEffect(() => {
     if (!initialized) return
+
+    const handleRemoteViewport = (clientId: string, remoteVp: typeof viewport) => {
+      const ui = useUIStore.getState()
+      if (ui.followingClientId === clientId) {
+        ui.setViewport(remoteVp)
+      }
+    }
+
+    const handlePeerLeft = (clientId: string) => {
+      const ui = useUIStore.getState()
+      if (ui.followingClientId === clientId) {
+        ui.setFollowingClientId(null)
+        ui.showToast('Folgen beendet – Person hat das Board verlassen', 'info')
+      }
+    }
 
     const stableAuthUser: AuthUser | null = authUserId
       ? {
@@ -278,11 +325,14 @@ export default function App() {
         isAuthenticated: Boolean(stableAuthUser),
         onRemotePatch: applyRemotePatch,
         onRemoteDocument: mergeRemoteDocument,
+        onRemoteViewport: handleRemoteViewport,
+        onPeerLeft: handlePeerLeft,
         onConnected: () => {
           void syncLatestFromCloud()
         },
       })
       return () => {
+        useUIStore.getState().setFollowingClientId(null)
         disconnectBoardRealtime()
       }
     }
@@ -299,15 +349,19 @@ export default function App() {
         isAuthenticated: true,
         onRemotePatch: applyRemotePatch,
         onRemoteDocument: mergeRemoteDocument,
+        onRemoteViewport: handleRemoteViewport,
+        onPeerLeft: handlePeerLeft,
         onConnected: () => {
           void syncLatestFromCloud()
         },
       })
       return () => {
+        useUIStore.getState().setFollowingClientId(null)
         disconnectBoardRealtime()
       }
     }
 
+    useUIStore.getState().setFollowingClientId(null)
     disconnectBoardRealtime()
     return undefined
   }, [
@@ -327,6 +381,19 @@ export default function App() {
     mergeRemoteDocument,
     syncLatestFromCloud,
   ])
+
+  // Broadcast live selection & active editing state so peers see colored focus badges
+  useEffect(() => {
+    if (!realtimeConnected) return
+    broadcastLocalActivity(selectedNodeIds, editingNodeId)
+  }, [realtimeConnected, selectedNodeIds, editingNodeId, collaboratorCount])
+
+  // Broadcast local viewport changes so collaborators using Follow Mode stay in sync
+  useEffect(() => {
+    if (!realtimeConnected || collaboratorCount === 0) return
+    if (useUIStore.getState().followingClientId) return
+    broadcastLocalViewport(viewport)
+  }, [realtimeConnected, collaboratorCount, viewport])
 
   // Resilient background cloud sync: runs every 1.8s if WebSocket Realtime is unavailable
   // (e.g. strict browser shields / proxy WS issue), or every 8s as a reconciliation safety-net.
@@ -373,7 +440,7 @@ export default function App() {
     }
   }, [])
 
-  // Global keyboard shortcuts (Undo/Redo, Copy, Duplicate, Group, Mindmap Tab/Enter, Tools)
+  // Global keyboard shortcuts (Undo/Redo, Search, Copy, Duplicate, Group, Mindmap Tab/Enter/Alt+Arrows, Tools)
   useEffect(() => {
     const isInputTarget = (target: EventTarget | null) => {
       if (!(target instanceof HTMLElement)) return false
@@ -385,10 +452,16 @@ export default function App() {
       if (requiresLogin) return
       const ui = useUIStore.getState()
       const board = useBoardStore.getState()
+      const mod = e.ctrlKey || e.metaKey
+      const key = e.key.toLowerCase()
 
       if (e.key === 'Escape') {
         if (ui.pdfModal) {
           ui.closePdfModal()
+          return
+        }
+        if (ui.exportModalOpen) {
+          ui.setExportModalOpen(false)
           return
         }
         if (ui.shareModalOpen) {
@@ -411,6 +484,10 @@ export default function App() {
           ui.setShortcutsOpen(false)
           return
         }
+        if (ui.searchOpen) {
+          ui.setSearchOpen(false)
+          return
+        }
         if (ui.boardMenuOpen) {
           ui.setBoardMenuOpen(false)
           return
@@ -422,16 +499,24 @@ export default function App() {
         return
       }
 
-      if (isInputTarget(e.target)) return
-      if (
+      const anyBlockingModalOpen = Boolean(
         ui.pdfModal ||
-        ui.templateModalOpen ||
-        ui.saveTemplateModalOpen ||
-        ui.shareModalOpen ||
-        ui.sharedOverviewOpen
-      ) {
+          ui.exportModalOpen ||
+          ui.templateModalOpen ||
+          ui.saveTemplateModalOpen ||
+          ui.shareModalOpen ||
+          ui.sharedOverviewOpen,
+      )
+
+      // Strg/Cmd + F opens floating Board Search (works in both edit & read-only modes)
+      if (mod && key === 'f' && !anyBlockingModalOpen) {
+        e.preventDefault()
+        ui.setSearchOpen(true)
         return
       }
+
+      if (isInputTarget(e.target)) return
+      if (anyBlockingModalOpen) return
 
       // Allow Zoom to Fit even in read-only mode
       if (e.shiftKey && (e.key === '!' || e.code === 'Digit1')) {
@@ -441,9 +526,6 @@ export default function App() {
       }
 
       if (ui.readOnlyMode) return
-
-      const mod = e.ctrlKey || e.metaKey
-      const key = e.key.toLowerCase()
 
       if (mod && key === 'z' && !e.shiftKey) {
         e.preventDefault()
@@ -523,6 +605,16 @@ export default function App() {
       if (ui.selectedNodeIds.length === 1 && !mod) {
         const selected = board.document.nodes[ui.selectedNodeIds[0]]
         if (selected?.type === 'mindmap') {
+          if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+            if (selected.parentId !== null) {
+              e.preventDefault()
+              board.reorderMindmapSibling(
+                selected.id,
+                e.key === 'ArrowUp' ? 'up' : 'down',
+              )
+            }
+            return
+          }
           if (e.key === 'Tab') {
             e.preventDefault()
             const childId = board.addMindmapChild(selected.id)
@@ -582,6 +674,7 @@ export default function App() {
       if (requiresLogin || ui.readOnlyMode || isInputTarget(e.target)) return
       if (
         ui.pdfModal ||
+        ui.exportModalOpen ||
         ui.templateModalOpen ||
         ui.saveTemplateModalOpen ||
         ui.shareModalOpen ||
@@ -711,6 +804,7 @@ export default function App() {
         <>
           <InfiniteCanvas canvasContainerRef={canvasContainerRef} />
           <TopBar onZoomToFit={handleZoomToFit} />
+          <BoardSearchBar canvasContainerRef={canvasContainerRef} />
           {!readOnlyMode && (
             <>
               <FloatingToolbar getViewportCenterWorld={getViewportCenterWorld} />
@@ -722,15 +816,23 @@ export default function App() {
             onZoomStep={handleZoomStep}
             onResetZoom={handleResetZoom}
           />
-          <TemplateModal getViewportCenterWorld={getViewportCenterWorld} />
-          <SaveTemplateModal />
-          <ShareModal />
-          <SharedOverviewModal onZoomToFit={handleZoomToFit} />
-          <ShortcutsModal />
-          <PdfViewerModal />
+          <Suspense fallback={null}>
+            {templateModalOpen && (
+              <TemplateModal getViewportCenterWorld={getViewportCenterWorld} />
+            )}
+            {saveTemplateModalOpen && <SaveTemplateModal />}
+            {shareModalOpen && <ShareModal />}
+            {sharedOverviewOpen && (
+              <SharedOverviewModal onZoomToFit={handleZoomToFit} />
+            )}
+            {shortcutsOpen && <ShortcutsModal />}
+            {exportModalOpen && <ExportModal />}
+            {pdfModal && <PdfViewerModal />}
+          </Suspense>
           <Toast />
         </>
       )}
     </main>
   )
 }
+

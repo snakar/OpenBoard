@@ -1,11 +1,20 @@
-import { memo } from 'react'
+import { lazy, memo, Suspense } from 'react'
 import type { BoardNode, NodeId, ThemeMode, ToolType } from '../types/board'
 import { CardNodeView } from '../nodes/CardNodeView'
 import { MindmapNodeView } from '../nodes/MindmapNodeView'
 import { ImageNodeView } from '../nodes/ImageNodeView'
-import { PdfNodeView } from '../nodes/PdfNodeView'
+
+const PdfNodeView = lazy(() =>
+  import('../nodes/PdfNodeView').then((m) => ({ default: m.PdfNodeView })),
+)
 
 export type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
+
+export interface NodeRemotePeerBadge {
+  name: string
+  color: string
+  isEditing: boolean
+}
 
 interface NodeFrameProps {
   node: BoardNode
@@ -13,11 +22,15 @@ interface NodeFrameProps {
   isSingleSelected: boolean
   isEditing: boolean
   isConnectHover: boolean
+  isSearchHighlighted: boolean
+  remotePeer: NodeRemotePeerBadge | null
   activeTool: ToolType
   theme: ThemeMode
   onNodeMouseDown: (e: React.MouseEvent, node: BoardNode) => void
+  onNodeTouchStart: (e: React.TouchEvent, node: BoardNode) => void
   onNodeDoubleClick: (e: React.MouseEvent, node: BoardNode) => void
   onResizeStart: (e: React.MouseEvent, node: BoardNode, handle: ResizeHandle) => void
+  onResizeTouchStart: (e: React.TouchEvent, node: BoardNode, handle: ResizeHandle) => void
   onStartConnect: (e: React.MouseEvent, sourceId: NodeId) => void
   onConnectHoverChange: (nodeId: NodeId | null) => void
 }
@@ -43,11 +56,15 @@ export const NodeFrame = memo(function NodeFrame({
   isSingleSelected,
   isEditing,
   isConnectHover,
+  isSearchHighlighted,
+  remotePeer,
   activeTool,
   theme,
   onNodeMouseDown,
+  onNodeTouchStart,
   onNodeDoubleClick,
   onResizeStart,
+  onResizeTouchStart,
   onStartConnect,
   onConnectHoverChange,
 }: NodeFrameProps) {
@@ -65,7 +82,7 @@ export const NodeFrame = memo(function NodeFrame({
         top: node.y,
         width: node.width,
         height: node.height,
-        zIndex: isSelected ? node.zIndex + 500 : node.zIndex + 10,
+        zIndex: isSelected || isSearchHighlighted ? node.zIndex + 500 : node.zIndex + 10,
         cursor:
           activeTool === 'pan'
             ? 'grab'
@@ -76,6 +93,7 @@ export const NodeFrame = memo(function NodeFrame({
                 : 'move',
       }}
       onMouseDown={(e) => onNodeMouseDown(e, node)}
+      onTouchStart={(e) => onNodeTouchStart(e, node)}
       onDoubleClick={(e) => onNodeDoubleClick(e, node)}
       onMouseEnter={() => onConnectHoverChange(node.id)}
       onMouseLeave={() => onConnectHoverChange(null)}
@@ -88,7 +106,56 @@ export const NodeFrame = memo(function NodeFrame({
         <MindmapNodeView node={node} isEditing={isEditing} theme={theme} />
       )}
       {node.type === 'image' && <ImageNodeView node={node} />}
-      {node.type === 'pdf' && <PdfNodeView node={node} />}
+      {node.type === 'pdf' && (
+        <Suspense
+          fallback={
+            <div className="flex h-full w-full items-center justify-center rounded-xl border border-(--ob-border-strong) bg-(--ob-surface) text-xs text-(--ob-text-muted)">
+              PDF wird geladen …
+            </div>
+          }
+        >
+          <PdfNodeView node={node} />
+        </Suspense>
+      )}
+
+      {/* Remote Collaborator Focus Ring & Editing Pill Badge */}
+      {remotePeer && (
+        <>
+          <div
+            data-remote-peer-ring={node.id}
+            className="pointer-events-none absolute -inset-[3px] rounded-[14px]"
+            style={{
+              border: `2px solid ${remotePeer.color}`,
+              boxShadow: `0 0 0 3px ${remotePeer.color}28`,
+            }}
+          />
+          <div
+            data-remote-peer-badge={node.id}
+            className="pointer-events-none absolute -top-6 right-0 z-40 flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold text-white shadow-sm"
+            style={{ backgroundColor: remotePeer.color }}
+          >
+            {remotePeer.isEditing && (
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
+            )}
+            <span>
+              {remotePeer.isEditing
+                ? `${remotePeer.name} bearbeitet …`
+                : remotePeer.name}
+            </span>
+          </div>
+        </>
+      )}
+
+      {/* Search Hit Highlight Ring */}
+      {isSearchHighlighted && (
+        <div
+          data-search-highlight={node.id}
+          className="ob-search-highlight pointer-events-none absolute -inset-[4px] rounded-[15px]"
+          style={{
+            border: '2.5px solid #f59e0b',
+          }}
+        />
+      )}
 
       {/* Selection & Connect Target Ring */}
       {(isSelected || isConnectHover) && (
@@ -109,7 +176,6 @@ export const NodeFrame = memo(function NodeFrame({
       {isSelected && isSingleSelected && !isEditing && activeTool === 'select' && (
         <>
           {RESIZE_HANDLES.map((h) => {
-            // For images with aspectRatioLocked, emphasize corner handles and keep edge handles usable too
             const isCorner = h.id.length === 2
             return (
               <div
@@ -118,10 +184,14 @@ export const NodeFrame = memo(function NodeFrame({
                   e.stopPropagation()
                   onResizeStart(e, node, h.id)
                 }}
+                onTouchStart={(e) => {
+                  e.stopPropagation()
+                  onResizeTouchStart(e, node, h.id)
+                }}
                 className={`absolute z-30 ${h.className} ${
                   isCorner
-                    ? 'rounded-full border-2 border-(--ob-accent) bg-(--ob-surface) shadow-xs transition-transform hover:scale-125'
-                    : 'rounded-full opacity-0 hover:bg-(--ob-accent)/40 hover:opacity-100'
+                    ? 'ob-resize-handle-corner rounded-full border-2 border-(--ob-accent) bg-(--ob-surface) shadow-xs transition-transform hover:scale-125'
+                    : 'ob-resize-handle-edge rounded-full opacity-0 hover:bg-(--ob-accent)/40 hover:opacity-100'
                 }`}
                 style={{ cursor: h.cursor }}
               />
@@ -149,7 +219,7 @@ export const NodeFrame = memo(function NodeFrame({
                 e.stopPropagation()
                 onStartConnect(e, node.id)
               }}
-              className={`absolute z-30 h-3 w-3 rounded-full border-2 border-(--ob-surface) bg-(--ob-accent) shadow-xs transition-transform hover:scale-125 ${anchor.pos}`}
+              className={`ob-connect-anchor absolute z-30 h-3 w-3 rounded-full border-2 border-(--ob-surface) bg-(--ob-accent) shadow-xs transition-transform hover:scale-125 ${anchor.pos}`}
               style={{ cursor: 'crosshair' }}
             />
           ))}
@@ -158,3 +228,4 @@ export const NodeFrame = memo(function NodeFrame({
     </div>
   )
 })
+

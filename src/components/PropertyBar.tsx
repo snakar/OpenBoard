@@ -1,6 +1,9 @@
 import {
   AlignLeft,
+  ArrowDown,
   ArrowDownToLine,
+  ArrowLeftRight,
+  ArrowUp,
   ArrowUpToLine,
   BookmarkPlus,
   BookOpen,
@@ -14,6 +17,7 @@ import {
   ScrollText,
   Sparkles,
   Spline,
+  StickyNote,
   Tag,
   Trash2,
   Ungroup,
@@ -39,6 +43,9 @@ export function PropertyBar() {
   const addMindmapChild = useBoardStore((s) => s.addMindmapChild)
   const addMindmapSibling = useBoardStore((s) => s.addMindmapSibling)
   const toggleMindmapCollapse = useBoardStore((s) => s.toggleMindmapCollapse)
+  const flipMindmapBranchSide = useBoardStore((s) => s.flipMindmapBranchSide)
+  const reorderMindmapSibling = useBoardStore((s) => s.reorderMindmapSibling)
+  const convertMindmapToCard = useBoardStore((s) => s.convertMindmapToCard)
   const relayoutMindmap = useBoardStore((s) => s.relayoutMindmap)
 
   const selectedNodeIds = useUIStore((s) => s.selectedNodeIds)
@@ -51,6 +58,7 @@ export function PropertyBar() {
   const setEditingEdgeId = useUIStore((s) => s.setEditingEdgeId)
   const openPdfModal = useUIStore((s) => s.openPdfModal)
   const setSaveTemplateModalOpen = useUIStore((s) => s.setSaveTemplateModalOpen)
+  const searchOpen = useUIStore((s) => s.searchOpen)
   const showToast = useUIStore((s) => s.showToast)
 
   const selectedNodes = selectedNodeIds
@@ -62,12 +70,14 @@ export function PropertyBar() {
 
   if (selectedNodes.length === 0 && !selectedEdge) return null
 
+  const barTopClass = searchOpen ? 'top-[7.25rem]' : 'top-16'
+
   // Edge contextual property bar
   if (selectedNodes.length === 0 && selectedEdge) {
     return (
       <div
         id="property-bar"
-        className="ob-panel ob-animate-in fixed left-1/2 top-16 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-xl px-2.5 py-1.5"
+        className={`ob-panel ob-animate-in fixed left-1/2 ${barTopClass} z-30 flex w-max max-w-[94vw] -translate-x-1/2 items-center gap-1.5 rounded-xl px-2.5 py-1.5`}
       >
         {/* Edge colors */}
         <div className="flex items-center gap-1">
@@ -169,7 +179,7 @@ export function PropertyBar() {
   return (
     <div
       id="property-bar"
-      className="ob-panel ob-animate-in fixed left-1/2 top-16 z-30 flex max-w-[94vw] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5"
+      className={`ob-panel ob-animate-in fixed left-1/2 ${barTopClass} z-30 flex w-max max-w-[94vw] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-xl px-2.5 py-1.5`}
     >
       {/* Color Picker for Cards & Mindmaps */}
       {hasColorable && (
@@ -272,6 +282,64 @@ export function PropertyBar() {
               {collapsedMindmapIds[singleNode.id] ? 'Ausklappen' : 'Einklappen'}
             </button>
           )}
+          {singleNode.parentId === singleNode.rootId && (
+            <button
+              id="mindmap-flip-side-btn"
+              type="button"
+              className="ob-btn h-7 px-2 text-xs"
+              title="Ast auf die andere Seite (Links ↔ Rechts) klappen"
+              onClick={() => {
+                flipMindmapBranchSide(singleNode.id)
+                showToast(
+                  singleNode.side === 'left'
+                    ? 'Ast nach rechts verschoben'
+                    : 'Ast nach links verschoben',
+                  'info',
+                )
+              }}
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+              {singleNode.side === 'left' ? 'Nach rechts' : 'Nach links'}
+            </button>
+          )}
+          {singleNode.parentId !== null && (
+            <div className="flex items-center gap-0.5">
+              <button
+                id="mindmap-move-up-btn"
+                type="button"
+                className="ob-btn h-7 w-7"
+                title="Geschwisterknoten nach oben (Alt+↑)"
+                onClick={() => reorderMindmapSibling(singleNode.id, 'up')}
+              >
+                <ArrowUp className="h-3.5 w-3.5" />
+              </button>
+              <button
+                id="mindmap-move-down-btn"
+                type="button"
+                className="ob-btn h-7 w-7"
+                title="Geschwisterknoten nach unten (Alt+↓)"
+                onClick={() => reorderMindmapSibling(singleNode.id, 'down')}
+              >
+                <ArrowDown className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+          <button
+            id="mindmap-to-card-btn"
+            type="button"
+            className="ob-btn h-7 px-2 text-xs"
+            title="Mindmap-Knoten in eine freie Karte umwandeln"
+            onClick={() => {
+              const cardId = convertMindmapToCard(singleNode.id)
+              if (cardId) {
+                selectNodes([cardId])
+                showToast('In freie Karte umgewandelt', 'success')
+              }
+            }}
+          >
+            <StickyNote className="h-3.5 w-3.5" />
+            Als Karte
+          </button>
           <button
             type="button"
             className="ob-btn h-7 px-2 text-xs"

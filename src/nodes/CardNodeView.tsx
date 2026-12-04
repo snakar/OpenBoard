@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeRaw from 'rehype-raw'
@@ -22,7 +22,10 @@ import {
 import { useBoardStore } from '../store/boardStore'
 import { useUIStore, type CardEditorMode } from '../store/uiStore'
 import { broadcastLiveNodeDraft } from '../services/realtimeService'
-import { RichCardEditor } from '../components/RichCardEditor'
+
+const RichCardEditor = lazy(() =>
+  import('../components/RichCardEditor').then((m) => ({ default: m.RichCardEditor })),
+)
 
 interface CardNodeViewProps {
   node: CardNode
@@ -255,13 +258,21 @@ export const CardNodeView = memo(function CardNodeView({
       {/* Card Body */}
       {isEditing && !readOnlyMode ? (
         cardEditorMode === 'visual' ? (
-          <RichCardEditor
-            key={`${node.id}:visual`}
-            initialMarkdown={draftContent}
-            borderColor={colors.border}
-            onChangeMarkdown={handleContentChange}
-            onCommit={commitDraft}
-          />
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center p-4 text-xs text-(--ob-text-muted)">
+                Editor wird geladen …
+              </div>
+            }
+          >
+            <RichCardEditor
+              key={`${node.id}:visual`}
+              initialMarkdown={draftContent}
+              borderColor={colors.border}
+              onChangeMarkdown={handleContentChange}
+              onCommit={commitDraft}
+            />
+          </Suspense>
         ) : (
           <div
             className="flex min-h-0 flex-1 flex-col"

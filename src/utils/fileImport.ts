@@ -1,7 +1,6 @@
 import type { BoardAssetMeta, NodeId, Point } from '../types/board'
 import { createId } from './ids'
 import { saveAssetBlob } from '../store/persistence'
-import { getPdfPageCountFromBlob } from '../pdf/pdfService'
 import { flushPendingSave, useBoardStore } from '../store/boardStore'
 import { useUIStore } from '../store/uiStore'
 
@@ -70,6 +69,7 @@ export async function importMediaFiles(
       } else if (isPdf) {
         let pageCount = 1
         try {
+          const { getPdfPageCountFromBlob } = await import('../pdf/pdfService')
           pageCount = await getPdfPageCountFromBlob(file)
         } catch {
           pageCount = 1

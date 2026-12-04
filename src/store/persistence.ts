@@ -13,12 +13,14 @@ import { useAuthStore } from './authStore'
 import { useUIStore } from './uiStore'
 import { saveSharedBoardByToken } from '../services/shareService'
 import {
+  deleteCloudAssets,
   deleteCloudBoard,
   deleteCloudTemplate,
   downloadCloudAsset,
   fetchCloudBoard,
   fetchCloudBoardSummaries,
   fetchCloudTemplates,
+  fetchReferencedCloudAssetIds,
   uploadCloudAsset,
   upsertCloudBoard,
   upsertCloudTemplate,
@@ -171,8 +173,42 @@ export async function loadBoardDocument(id: BoardId): Promise<BoardDocument | un
   }
 }
 
+function collectDocAssetIds(doc: BoardDocument | undefined): Set<AssetId> {
+  const ids = new Set<AssetId>()
+  if (!doc) return ids
+  for (const id of Object.keys(doc.assets ?? {})) {
+    ids.add(id)
+  }
+  for (const node of Object.values(doc.nodes ?? {})) {
+    if (node.type === 'image' || node.type === 'pdf') {
+      ids.add(node.assetId)
+    }
+  }
+  return ids
+}
+
 export async function deleteBoardDocument(id: BoardId): Promise<void> {
   const db = await getSafeDB()
+  const cloudUserId = getActiveCloudUserId()
+
+  // Snapshot board assets before deletion so we can prune orphaned Storage/IndexedDB blobs
+  let deletedDoc: BoardDocument | undefined
+  if (cloudUserId) {
+    try {
+      deletedDoc = await fetchCloudBoard(id)
+    } catch {
+      // Fall back to local copy below
+    }
+  }
+  if (!deletedDoc && db) {
+    try {
+      deletedDoc = await db.get('boards', id)
+    } catch {
+      // Ignore local read failure
+    }
+  }
+  const candidateAssets = collectDocAssetIds(deletedDoc)
+
   if (db) {
     try {
       await db.delete('boards', id)
@@ -181,9 +217,59 @@ export async function deleteBoardDocument(id: BoardId): Promise<void> {
     }
   }
 
-  const cloudUserId = getActiveCloudUserId()
   if (cloudUserId) {
     await deleteCloudBoard(id)
+  }
+
+  if (candidateAssets.size === 0) return
+
+  // Keep any asset still referenced by another local or cloud board (e.g. duplicated boards)
+  const stillReferenced = new Set<AssetId>()
+  if (db) {
+    try {
+      const remainingLocal = await db.getAll('boards')
+      for (const b of remainingLocal) {
+        for (const aid of collectDocAssetIds(b)) stillReferenced.add(aid)
+      }
+    } catch {
+      // Ignore local scan errors
+    }
+  }
+  if (cloudUserId) {
+    try {
+      const cloudRefs = await fetchReferencedCloudAssetIds(id)
+      for (const aid of cloudRefs) stillReferenced.add(aid)
+    } catch {
+      // If we couldn't verify remaining cloud references, skip cloud deletion to be safe
+      return
+    }
+  }
+
+  const orphaned = Array.from(candidateAssets).filter((aid) => !stillReferenced.has(aid))
+  if (orphaned.length === 0) return
+
+  for (const aid of orphaned) {
+    blobCache.delete(aid)
+    const objUrl = objectUrlCache.get(aid)
+    if (objUrl) {
+      URL.revokeObjectURL(objUrl)
+      objectUrlCache.delete(aid)
+    }
+    if (db) {
+      try {
+        await db.delete('assets', aid)
+      } catch {
+        // Ignore IndexedDB delete failure
+      }
+    }
+  }
+
+  if (cloudUserId) {
+    try {
+      await deleteCloudAssets(orphaned)
+    } catch {
+      // Non-fatal cleanup error
+    }
   }
 }
 

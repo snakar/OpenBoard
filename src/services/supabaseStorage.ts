@@ -151,6 +151,40 @@ export async function downloadCloudAsset(assetId: AssetId): Promise<Blob | null>
   return data
 }
 
+export async function fetchReferencedCloudAssetIds(
+  excludeBoardId?: BoardId,
+): Promise<Set<AssetId>> {
+  const referenced = new Set<AssetId>()
+  const supabase = getSupabaseClient()
+  if (!supabase) return referenced
+
+  const { data, error } = await supabase.from('boards').select('id, document')
+  if (error || !data) return referenced
+
+  for (const row of data as Array<{ id: string; document?: BoardDocument }>) {
+    if (excludeBoardId && row.id === excludeBoardId) continue
+    const doc = row.document
+    if (!doc) continue
+    for (const id of Object.keys(doc.assets ?? {})) {
+      referenced.add(id)
+    }
+    for (const node of Object.values(doc.nodes ?? {})) {
+      if (node.type === 'image' || node.type === 'pdf') {
+        referenced.add(node.assetId)
+      }
+    }
+  }
+  return referenced
+}
+
+export async function deleteCloudAssets(assetIds: AssetId[]): Promise<void> {
+  if (assetIds.length === 0) return
+  const supabase = getSupabaseClient()
+  if (!supabase) return
+  const bucket = getAppConfig().storageBucket
+  await supabase.storage.from(bucket).remove(assetIds)
+}
+
 export async function fetchCloudTemplates(): Promise<BoardTemplate[]> {
   const supabase = getSupabaseClient()
   if (!supabase) return []

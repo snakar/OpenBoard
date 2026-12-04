@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeRaw from 'rehype-raw'
@@ -29,7 +29,10 @@ import { useBoardStore } from '../store/boardStore'
 import { useUIStore, type CardEditorMode } from '../store/uiStore'
 import { getHiddenDescendantCount, getMindmapChildren } from '../mindmap/layout'
 import { broadcastLiveNodeDraft } from '../services/realtimeService'
-import { RichCardEditor } from '../components/RichCardEditor'
+
+const RichCardEditor = lazy(() =>
+  import('../components/RichCardEditor').then((m) => ({ default: m.RichCardEditor })),
+)
 
 interface MindmapNodeViewProps {
   node: MindmapNode
@@ -578,13 +581,21 @@ export const MindmapNodeView = memo(function MindmapNodeView({
           {/* Rich Notes Body */}
           {isNotesEditing ? (
             cardEditorMode === 'visual' ? (
-              <RichCardEditor
-                key={`${node.id}:mm-visual`}
-                initialMarkdown={draftNotes}
-                borderColor={colors.border}
-                onChangeMarkdown={handleNotesChange}
-                onCommit={commitNotesDraft}
-              />
+              <Suspense
+                fallback={
+                  <div className="flex flex-1 items-center justify-center p-4 text-xs text-(--ob-text-muted)">
+                    Editor wird geladen …
+                  </div>
+                }
+              >
+                <RichCardEditor
+                  key={`${node.id}:mm-visual`}
+                  initialMarkdown={draftNotes}
+                  borderColor={colors.border}
+                  onChangeMarkdown={handleNotesChange}
+                  onCommit={commitNotesDraft}
+                />
+              </Suspense>
             ) : (
               <div
                 className="flex min-h-0 flex-1 flex-col"

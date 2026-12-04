@@ -8,6 +8,7 @@ import type {
   NodeId,
   Point,
   RemoteCollaborator,
+  ViewportState,
 } from '../types/board'
 import type { AuthUser } from '../store/authStore'
 import { getSupabaseClient } from './supabaseClient'
@@ -27,6 +28,22 @@ interface CursorBroadcastPayload {
   color: string
   cursor: Point | null
   selectedNodeIds: NodeId[]
+  editingNodeId?: NodeId | null
+  lastSeen: number
+}
+
+interface ActivityBroadcastPayload {
+  clientId: string
+  name: string
+  color: string
+  selectedNodeIds: NodeId[]
+  editingNodeId: NodeId | null
+  lastSeen: number
+}
+
+interface ViewportBroadcastPayload {
+  clientId: string
+  viewport: ViewportState
   lastSeen: number
 }
 
@@ -38,6 +55,16 @@ export interface RemoteCursorState {
   lastSeen: number
 }
 
+export interface RemotePeerActivity {
+  clientId: string
+  name: string
+  color: string
+  selectedNodeIds: NodeId[]
+  editingNodeId: NodeId | null
+  viewport?: ViewportState
+  lastSeen: number
+}
+
 interface RealtimeStoreState {
   connected: boolean
   boardId: BoardId | null
@@ -45,6 +72,8 @@ interface RealtimeStoreState {
   collaborators: RemoteCollaborator[]
   /** High-frequency remote mouse cursors (delivered via Broadcast, completely decoupled from Presence) */
   cursors: Record<string, RemoteCursorState>
+  /** Remote peer selection / active editing & viewport state for focus badges and Follow mode */
+  peerActivities: Record<string, RemotePeerActivity>
   lastError: string | null
 }
 
@@ -53,6 +82,7 @@ export const useRealtimeStore = create<RealtimeStoreState>(() => ({
   boardId: null,
   collaborators: [],
   cursors: {},
+  peerActivities: {},
   lastError: null,
 }))
 
@@ -62,6 +92,8 @@ interface ConnectRealtimeOptions {
   isAuthenticated: boolean
   onRemotePatch: (patch: DocumentPatch) => void
   onRemoteDocument?: (doc: BoardDocument) => void
+  onRemoteViewport?: (clientId: string, viewport: ViewportState) => void
+  onPeerLeft?: (clientId: string) => void
   onConnected?: () => void
 }
 
@@ -70,7 +102,10 @@ let activeOptions: ConnectRealtimeOptions | null = null
 let activeUser: AuthUser | null = null
 let latestCursor: Point | null = null
 let latestSelection: NodeId[] = []
+let latestEditingNodeId: NodeId | null = null
+let latestViewport: ViewportState | null = null
 let cursorBroadcastTimer: number | null = null
+let viewportBroadcastTimer: number | null = null
 let cursorCleanupTimer: number | null = null
 let reconnectTimer: number | null = null
 let reconnectAttempt = 0
@@ -88,6 +123,10 @@ function clearTimers(): void {
   if (cursorBroadcastTimer !== null) {
     window.clearTimeout(cursorBroadcastTimer)
     cursorBroadcastTimer = null
+  }
+  if (viewportBroadcastTimer !== null) {
+    window.clearTimeout(viewportBroadcastTimer)
+    viewportBroadcastTimer = null
   }
   if (cursorCleanupTimer !== null) {
     window.clearInterval(cursorCleanupTimer)
@@ -125,6 +164,7 @@ export function disconnectBoardRealtime(): void {
     boardId: null,
     collaborators: [],
     cursors: {},
+    peerActivities: {},
     lastError: null,
   })
 }
@@ -205,6 +245,55 @@ async function subscribeChannel(
     })
   })
 
+  // Live peer selection & editing badges ("Sabine bearbeitet ...")
+  channel.on('broadcast', { event: 'activity' }, ({ payload }) => {
+    if (expectedGen !== connectionGeneration) return
+    const data = payload as ActivityBroadcastPayload | undefined
+    if (!data || data.clientId === CLIENT_ID) return
+
+    useRealtimeStore.setState((state) => ({
+      peerActivities: {
+        ...state.peerActivities,
+        [data.clientId]: {
+          ...state.peerActivities[data.clientId],
+          clientId: data.clientId,
+          name: data.name,
+          color: data.color,
+          selectedNodeIds: data.selectedNodeIds ?? [],
+          editingNodeId: data.editingNodeId ?? null,
+          lastSeen: Date.now(),
+        },
+      },
+    }))
+  })
+
+  // Live viewport sync for Follow Mode ("Du folgst Sabine")
+  channel.on('broadcast', { event: 'viewport' }, ({ payload }) => {
+    if (expectedGen !== connectionGeneration) return
+    const data = payload as ViewportBroadcastPayload | undefined
+    if (!data || data.clientId === CLIENT_ID || !data.viewport) return
+
+    useRealtimeStore.setState((state) => {
+      const existing = state.peerActivities[data.clientId]
+      const peerMeta = state.collaborators.find((c) => c.clientId === data.clientId)
+      return {
+        peerActivities: {
+          ...state.peerActivities,
+          [data.clientId]: {
+            clientId: data.clientId,
+            name: existing?.name ?? peerMeta?.name ?? 'Gast',
+            color: existing?.color ?? peerMeta?.color ?? '#2563eb',
+            selectedNodeIds: existing?.selectedNodeIds ?? [],
+            editingNodeId: existing?.editingNodeId ?? null,
+            viewport: data.viewport,
+            lastSeen: Date.now(),
+          },
+        },
+      }
+    })
+    opts.onRemoteViewport?.(data.clientId, data.viewport)
+  })
+
   // Authenticated clients also receive Postgres row updates as an extra consistency signal
   if (opts.isAuthenticated && opts.onRemoteDocument) {
     const onRemoteDocument = opts.onRemoteDocument
@@ -270,15 +359,27 @@ async function subscribeChannel(
 
     peers.sort((a, b) => a.clientId.localeCompare(b.clientId))
 
+    const prevPeers = useRealtimeStore.getState().collaborators
+    for (const prev of prevPeers) {
+      if (!activeClientIds.has(prev.clientId)) {
+        opts.onPeerLeft?.(prev.clientId)
+      }
+    }
+
     useRealtimeStore.setState((prev) => {
-      // Remove cursors belonging to peers who actually left Presence
       const nextCursors: Record<string, RemoteCursorState> = {}
       for (const [cid, cur] of Object.entries(prev.cursors)) {
-        if (activeClientIds.has(cid)) {
-          nextCursors[cid] = cur
-        }
+        if (activeClientIds.has(cid)) nextCursors[cid] = cur
       }
-      return { collaborators: peers, cursors: nextCursors }
+      const nextActivities: Record<string, RemotePeerActivity> = {}
+      for (const [cid, act] of Object.entries(prev.peerActivities)) {
+        if (activeClientIds.has(cid)) nextActivities[cid] = act
+      }
+      return {
+        collaborators: peers,
+        cursors: nextCursors,
+        peerActivities: nextActivities,
+      }
     })
   }
 
@@ -388,6 +489,56 @@ export function broadcastLiveNodeDraft(node: BoardNode): void {
 }
 
 /**
+ * Broadcasts which nodes the local user has selected / is currently editing so
+ * peers see a colored focus ring ("Sabine bearbeitet ...") and avoid conflicts.
+ */
+export function broadcastLocalActivity(
+  selectedNodeIds: NodeId[],
+  editingNodeId: NodeId | null,
+): void {
+  latestSelection = selectedNodeIds
+  latestEditingNodeId = editingNodeId
+  if (!activeChannel || !activeUser || !useRealtimeStore.getState().connected) return
+  void activeChannel.send({
+    type: 'broadcast',
+    event: 'activity',
+    payload: {
+      clientId: CLIENT_ID,
+      name: activeUser.name,
+      color: activeUser.color,
+      selectedNodeIds,
+      editingNodeId,
+      lastSeen: Date.now(),
+    } satisfies ActivityBroadcastPayload,
+  })
+}
+
+/**
+ * Throttled camera viewport broadcast for Follow Mode (~85ms).
+ * Only sends when at least one collaborator is present on the board.
+ */
+export function broadcastLocalViewport(viewport: ViewportState): void {
+  latestViewport = viewport
+  const state = useRealtimeStore.getState()
+  if (!activeChannel || !state.connected || state.collaborators.length === 0) return
+  if (viewportBroadcastTimer !== null) return
+
+  viewportBroadcastTimer = window.setTimeout(() => {
+    viewportBroadcastTimer = null
+    if (!activeChannel || !latestViewport || !useRealtimeStore.getState().connected) return
+    void activeChannel.send({
+      type: 'broadcast',
+      event: 'viewport',
+      payload: {
+        clientId: CLIENT_ID,
+        viewport: latestViewport,
+        lastSeen: Date.now(),
+      } satisfies ViewportBroadcastPayload,
+    })
+  }, 85)
+}
+
+/**
  * Broadcasts live cursor coordinates over Realtime Broadcast (throttled ~55ms).
  * Intentionally does NOT call channel.track() so collaborator avatars never flicker.
  */
@@ -417,6 +568,7 @@ export function updateLocalPresence(
         color: activeUser.color,
         cursor: null,
         selectedNodeIds: latestSelection,
+        editingNodeId: latestEditingNodeId,
         lastSeen: Date.now(),
       } satisfies CursorBroadcastPayload,
     })
@@ -438,6 +590,7 @@ export function updateLocalPresence(
         color: activeUser.color,
         cursor: latestCursor,
         selectedNodeIds: latestSelection,
+        editingNodeId: latestEditingNodeId,
         lastSeen: Date.now(),
       } satisfies CursorBroadcastPayload,
     })

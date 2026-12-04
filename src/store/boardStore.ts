@@ -346,6 +346,7 @@ interface BoardStoreState {
   initialize: (preferredBoardId: BoardId | null) => Promise<BoardId>
   switchBoard: (boardId: BoardId) => Promise<void>
   createNewBoard: (title?: string) => Promise<BoardId>
+  duplicateBoard: (boardId: BoardId) => Promise<BoardId | null>
   deleteBoard: (boardId: BoardId) => Promise<BoardId | null>
   loadImportedBoard: (doc: BoardDocument) => Promise<void>
   loadSharedBoardDocument: (doc: BoardDocument) => void
@@ -378,6 +379,9 @@ interface BoardStoreState {
   addMindmapChild: (parentId: NodeId) => NodeId | null
   addMindmapSibling: (nodeId: NodeId) => NodeId | null
   toggleMindmapCollapse: (nodeId: NodeId) => void
+  flipMindmapBranchSide: (nodeId: NodeId) => void
+  reorderMindmapSibling: (nodeId: NodeId, direction: 'up' | 'down') => void
+  convertMindmapToCard: (nodeId: NodeId) => NodeId | null
   relayoutMindmap: (rootId: NodeId, resetManual?: boolean) => void
   addImageNode: (
     pos: Point,
@@ -424,6 +428,7 @@ function resetRemoteSyncTracking(doc: BoardDocument): void {
   localEdgeTombstones.clear()
   knownRemoteNodeIds.clear()
   knownRemoteEdgeIds.clear()
+  useUIStore.getState().clearCollapsedMindmapIds()
   for (const id of Object.keys(doc.nodes)) knownRemoteNodeIds.add(id)
   for (const id of Object.keys(doc.edges)) knownRemoteEdgeIds.add(id)
 }
@@ -588,6 +593,45 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
         lastSavedAt: doc.meta.updatedAt,
       })
       return doc.meta.id
+    },
+
+    duplicateBoard: async (boardId) => {
+      await flushPendingSave()
+      const current = get().document
+      const source =
+        current.meta.id === boardId ? current : await loadBoardDocument(boardId)
+      if (!source) return null
+
+      const now = Date.now()
+      const newBoardId = createId('board')
+      const cloudUser = useAuthStore.getState().user
+      const clonedDoc: BoardDocument = {
+        schemaVersion: 1,
+        meta: {
+          id: newBoardId,
+          title: `${source.meta.title} (Kopie)`,
+          ownerId: cloudUser?.id ?? source.meta.ownerId,
+          isShared: false,
+          createdAt: now,
+          updatedAt: now,
+        },
+        nodes: structuredClone(source.nodes),
+        edges: structuredClone(source.edges),
+        assets: structuredClone(source.assets),
+        groups: structuredClone(source.groups),
+      }
+
+      await saveBoardDocument(clonedDoc)
+      const boards = await listBoardSummaries()
+      resetRemoteSyncTracking(clonedDoc)
+      set({
+        document: clonedDoc,
+        boards,
+        past: [],
+        future: [],
+        lastSavedAt: now,
+      })
+      return newBoardId
     },
 
     deleteBoard: async (boardId) => {
@@ -1168,6 +1212,179 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
     toggleMindmapCollapse: (nodeId) => {
       // Collapse/expand is strictly a local per-user view state (never synced to other users)
       useUIStore.getState().toggleMindmapCollapse(nodeId)
+    },
+
+    flipMindmapBranchSide: (nodeId) => {
+      const doc = get().document
+      const node = doc.nodes[nodeId]
+      if (!node || node.type !== 'mindmap' || node.parentId !== node.rootId) return
+
+      const nextSide: MindmapNode['side'] = node.side === 'left' ? 'right' : 'left'
+      const now = Date.now()
+      const descendants = getMindmapDescendants(doc.nodes, node.id)
+      const targetIds = [node.id, ...descendants]
+
+      const siblingsOnTargetSide = getMindmapChildren(doc.nodes, node.rootId).filter(
+        (k) => k.id !== node.id && k.side === nextSide,
+      )
+      const nextOrder =
+        siblingsOnTargetSide.length > 0
+          ? Math.max(...siblingsOnTargetSide.map((k) => k.order)) + 1
+          : 0
+
+      const flippedNodes: Record<NodeId, MindmapNode> = {}
+      for (const id of targetIds) {
+        const curr = doc.nodes[id]
+        if (curr && curr.type === 'mindmap') {
+          flippedNodes[id] = {
+            ...curr,
+            side: nextSide,
+            order: id === node.id ? nextOrder : curr.order,
+            isManuallyPositioned: false,
+            updatedAt: now,
+          }
+        }
+      }
+
+      const draftNodes: Record<NodeId, BoardNode> = {
+        ...doc.nodes,
+        ...flippedNodes,
+      }
+      const layoutUpdates = computeMindmapLayoutUpdates(draftNodes, node.rootId, false)
+      get().commitPatch(
+        { nodes: { ...flippedNodes, ...layoutUpdates } },
+        nextSide === 'left' ? 'Ast nach links verschieben' : 'Ast nach rechts verschieben',
+      )
+    },
+
+    reorderMindmapSibling: (nodeId, direction) => {
+      const doc = get().document
+      const node = doc.nodes[nodeId]
+      if (!node || node.type !== 'mindmap' || !node.parentId) return
+
+      const siblings = getMindmapChildren(doc.nodes, node.parentId).filter(
+        (s) => s.side === node.side,
+      )
+      const idx = siblings.findIndex((s) => s.id === node.id)
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1
+      if (idx < 0 || swapIdx < 0 || swapIdx >= siblings.length) return
+
+      const reordered = [...siblings]
+      const [moved] = reordered.splice(idx, 1)
+      reordered.splice(swapIdx, 0, moved)
+
+      const now = Date.now()
+      const orderUpdates: Record<NodeId, MindmapNode> = {}
+      reordered.forEach((sib, i) => {
+        if (sib.order !== i) {
+          orderUpdates[sib.id] = {
+            ...sib,
+            order: i,
+            isManuallyPositioned: false,
+            updatedAt: now,
+          }
+        }
+      })
+      if (Object.keys(orderUpdates).length === 0) return
+
+      const draftNodes: Record<NodeId, BoardNode> = {
+        ...doc.nodes,
+        ...orderUpdates,
+      }
+      const layoutUpdates = computeMindmapLayoutUpdates(draftNodes, node.rootId, false)
+      get().commitPatch(
+        { nodes: { ...orderUpdates, ...layoutUpdates } },
+        direction === 'up' ? 'Knoten nach oben' : 'Knoten nach unten',
+      )
+    },
+
+    convertMindmapToCard: (nodeId) => {
+      const doc = get().document
+      const node = doc.nodes[nodeId]
+      if (!node || node.type !== 'mindmap') return null
+
+      const now = Date.now()
+      const cardId = createId('card')
+      const card: CardNode = {
+        id: cardId,
+        type: 'card',
+        title: node.text,
+        content: node.notes ?? '',
+        color: node.color,
+        x: node.x,
+        y: node.y,
+        width: Math.max(node.width, 300),
+        height: Math.max(node.height, 180),
+        zIndex: Math.max(node.zIndex, getMaxZIndex(doc.nodes) + 1),
+        groupId: node.groupId,
+        createdAt: now,
+        updatedAt: now,
+      }
+
+      const patchNodes: Record<NodeId, BoardNode | null> = {
+        [node.id]: null,
+        [cardId]: card,
+      }
+
+      // Re-parent any direct children cleanly to the parent (or promote them to standalone roots)
+      const directKids = getMindmapChildren(doc.nodes, node.id)
+      for (const kid of directKids) {
+        if (node.parentId) {
+          patchNodes[kid.id] = {
+            ...kid,
+            parentId: node.parentId,
+            isManuallyPositioned: false,
+            updatedAt: now,
+          }
+        } else {
+          // Converting root: promote each direct child into its own root and update descendants' rootId
+          patchNodes[kid.id] = {
+            ...kid,
+            parentId: null,
+            rootId: kid.id,
+            updatedAt: now,
+          }
+          for (const descId of getMindmapDescendants(doc.nodes, kid.id)) {
+            const desc = doc.nodes[descId]
+            if (desc && desc.type === 'mindmap') {
+              patchNodes[descId] = { ...desc, rootId: kid.id, updatedAt: now }
+            }
+          }
+        }
+      }
+
+      // Remap any explicit edges connected to the mindmap node to point to the new card
+      const patchEdges: Record<EdgeId, BoardEdge> = {}
+      for (const edge of Object.values(doc.edges)) {
+        if (edge.sourceNodeId === node.id || edge.targetNodeId === node.id) {
+          patchEdges[edge.id] = {
+            ...edge,
+            sourceNodeId: edge.sourceNodeId === node.id ? cardId : edge.sourceNodeId,
+            targetNodeId: edge.targetNodeId === node.id ? cardId : edge.targetNodeId,
+            updatedAt: now,
+          }
+        }
+      }
+
+      // Reflow remaining mindmap if converting a non-root branch
+      if (node.parentId) {
+        const draftNodes: Record<NodeId, BoardNode> = { ...doc.nodes }
+        delete draftNodes[node.id]
+        for (const [k, v] of Object.entries(patchNodes)) {
+          if (v) draftNodes[k] = v
+        }
+        const layoutUpdates = computeMindmapLayoutUpdates(draftNodes, node.rootId, false)
+        Object.assign(patchNodes, layoutUpdates)
+      }
+
+      get().commitPatch(
+        {
+          nodes: patchNodes,
+          ...(Object.keys(patchEdges).length > 0 ? { edges: patchEdges } : {}),
+        },
+        'Mindmap-Knoten in Karte umwandeln',
+      )
+      return cardId
     },
 
     relayoutMindmap: (rootId, resetManual = true) => {

@@ -92,6 +92,10 @@ interface UIStoreState {
   saveTemplateModalOpen: boolean
   shareModalOpen: boolean
   sharedOverviewOpen: boolean
+  exportModalOpen: boolean
+  searchOpen: boolean
+  searchHighlightNodeId: NodeId | null
+  followingClientId: string | null
   boardMenuOpen: boolean
   shortcutsOpen: boolean
   activeShareSession: ActiveShareSession | null
@@ -124,6 +128,10 @@ interface UIStoreState {
   setSaveTemplateModalOpen: (open: boolean) => void
   setShareModalOpen: (open: boolean) => void
   setSharedOverviewOpen: (open: boolean) => void
+  setExportModalOpen: (open: boolean) => void
+  setSearchOpen: (open: boolean) => void
+  setSearchHighlightNodeId: (id: NodeId | null) => void
+  setFollowingClientId: (clientId: string | null) => void
   setBoardMenuOpen: (open: boolean) => void
   setShortcutsOpen: (open: boolean) => void
   setActiveShareSession: (session: ActiveShareSession | null) => void
@@ -156,6 +164,10 @@ export const useUIStore = create<UIStoreState>((set, get) => ({
   saveTemplateModalOpen: false,
   shareModalOpen: false,
   sharedOverviewOpen: false,
+  exportModalOpen: false,
+  searchOpen: false,
+  searchHighlightNodeId: null,
+  followingClientId: null,
   boardMenuOpen: false,
   shortcutsOpen: false,
   activeShareSession: null,
@@ -348,6 +360,14 @@ export const useUIStore = create<UIStoreState>((set, get) => ({
   setSaveTemplateModalOpen: (saveTemplateModalOpen) => set({ saveTemplateModalOpen }),
   setShareModalOpen: (shareModalOpen) => set({ shareModalOpen }),
   setSharedOverviewOpen: (sharedOverviewOpen) => set({ sharedOverviewOpen }),
+  setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
+  setSearchOpen: (searchOpen) =>
+    set((s) => ({
+      searchOpen,
+      searchHighlightNodeId: searchOpen ? s.searchHighlightNodeId : null,
+    })),
+  setSearchHighlightNodeId: (searchHighlightNodeId) => set({ searchHighlightNodeId }),
+  setFollowingClientId: (followingClientId) => set({ followingClientId }),
   setBoardMenuOpen: (boardMenuOpen) => set({ boardMenuOpen }),
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
   setActiveShareSession: (activeShareSession) =>

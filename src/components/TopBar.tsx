@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   Clock,
+  Copy,
   Download,
   Eye,
   FolderKanban,
@@ -12,19 +13,22 @@ import {
   Link2,
   LogOut,
   Moon,
+  Navigation,
   Plus,
   Redo2,
+  Search,
   Sun,
   Trash2,
   Undo2,
   Upload,
   Users,
+  X,
 } from 'lucide-react'
 import { useBoardStore } from '../store/boardStore'
 import { useUIStore } from '../store/uiStore'
 import { useAuthStore } from '../store/authStore'
 import { useRealtimeStore } from '../services/realtimeService'
-import { exportBoardToBundle, importBoardFromBundle } from '../store/persistence'
+import { importBoardFromBundle } from '../store/persistence'
 import { formatDateTimeDE } from '../utils/dateFormat'
 
 interface TopBarProps {
@@ -49,6 +53,7 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
   const renameBoard = useBoardStore((s) => s.renameBoard)
   const switchBoard = useBoardStore((s) => s.switchBoard)
   const createNewBoard = useBoardStore((s) => s.createNewBoard)
+  const duplicateBoard = useBoardStore((s) => s.duplicateBoard)
   const deleteBoard = useBoardStore((s) => s.deleteBoard)
   const loadImportedBoard = useBoardStore((s) => s.loadImportedBoard)
 
@@ -60,6 +65,12 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
   const setSaveTemplateModalOpen = useUIStore((s) => s.setSaveTemplateModalOpen)
   const setShareModalOpen = useUIStore((s) => s.setShareModalOpen)
   const setSharedOverviewOpen = useUIStore((s) => s.setSharedOverviewOpen)
+  const setExportModalOpen = useUIStore((s) => s.setExportModalOpen)
+  const searchOpen = useUIStore((s) => s.searchOpen)
+  const setSearchOpen = useUIStore((s) => s.setSearchOpen)
+  const followingClientId = useUIStore((s) => s.followingClientId)
+  const setFollowingClientId = useUIStore((s) => s.setFollowingClientId)
+  const setViewport = useUIStore((s) => s.setViewport)
   const setShortcutsOpen = useUIStore((s) => s.setShortcutsOpen)
   const setLastBoardId = useUIStore((s) => s.setLastBoardId)
   const clearSelection = useUIStore((s) => s.clearSelection)
@@ -74,6 +85,11 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
 
   const realtimeConnected = useRealtimeStore((s) => s.connected)
   const collaborators = useRealtimeStore((s) => s.collaborators)
+  const peerActivities = useRealtimeStore((s) => s.peerActivities)
+
+  const followingPeer = followingClientId
+    ? collaborators.find((c) => c.clientId === followingClientId) ?? null
+    : null
 
   const isCloudSession = Boolean(cloudEnabled && authUser && !localBypass)
   const isExternalShareView = Boolean(activeShareSession)
@@ -86,27 +102,6 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
     setEditingTitle(false)
     if (titleDraft.trim() && titleDraft.trim() !== doc.meta.title) {
       renameBoard(titleDraft.trim())
-    }
-  }
-
-  const handleExportJson = async () => {
-    try {
-      const bundle = await exportBoardToBundle(doc)
-      const json = JSON.stringify(bundle, null, 2)
-      const blob = new Blob([json], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const safeName = (doc.meta.title || 'openboard')
-        .toLowerCase()
-        .replace(/[^a-z0-9äöüß_-]+/gi, '-')
-        .replace(/^-+|-+$/g, '')
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${safeName || 'openboard'}.openboard.json`
-      a.click()
-      URL.revokeObjectURL(url)
-      showToast('JSON-Backup erfolgreich exportiert', 'success')
-    } catch {
-      showToast('Export fehlgeschlagen', 'error')
     }
   }
 
@@ -129,6 +124,20 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
         'error',
       )
     }
+  }
+
+  const handleToggleFollow = (peerClientId: string, peerName: string) => {
+    if (followingClientId === peerClientId) {
+      setFollowingClientId(null)
+      showToast(`Folgen von ${peerName} beendet`, 'info')
+      return
+    }
+    setFollowingClientId(peerClientId)
+    const knownVp = peerActivities[peerClientId]?.viewport
+    if (knownVp) {
+      setViewport(knownVp)
+    }
+    showToast(`Du folgst jetzt ${peerName}`, 'info')
   }
 
   const statusText = saving
@@ -261,7 +270,7 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
               className="fixed inset-0 z-10"
               onMouseDown={() => setBoardMenuOpen(false)}
             />
-            <div className="ob-panel-lg ob-animate-in absolute left-0 top-12 z-20 w-76 overflow-hidden rounded-xl p-2">
+            <div className="ob-panel-lg ob-animate-in absolute left-0 top-12 z-20 w-80 overflow-hidden rounded-xl p-2">
               <div className="flex items-center justify-between px-2 py-1.5">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-(--ob-text-muted)">
                   Boards ({boards.length})
@@ -290,7 +299,7 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
                   return (
                     <div
                       key={b.id}
-                      className={`group flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors ${
+                      className={`group flex items-center justify-between gap-1 rounded-lg px-2 py-1.5 text-xs transition-colors ${
                         isCurrent
                           ? 'bg-(--ob-accent-soft) text-(--ob-accent)'
                           : 'hover:bg-(--ob-surface-hover)'
@@ -328,22 +337,45 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
                         </div>
                       </button>
 
-                      {boards.length > 1 && isOwn && (
+                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
                         <button
                           type="button"
-                          title="Board löschen"
+                          data-duplicate-board={b.id}
+                          title="Board duplizieren"
                           onClick={async (e) => {
                             e.stopPropagation()
-                            const nextId = await deleteBoard(b.id)
-                            if (nextId) setLastBoardId(nextId)
-                            clearSelection()
-                            showToast('Board gelöscht', 'info')
+                            const copyId = await duplicateBoard(b.id)
+                            if (copyId) {
+                              setLastBoardId(copyId)
+                              clearSelection()
+                              setBoardMenuOpen(false)
+                              requestAnimationFrame(onZoomToFit)
+                              showToast(`„${b.title} (Kopie)“ erstellt`, 'success')
+                            }
                           }}
-                          className="ob-btn ob-btn-danger h-6 w-6 opacity-0 group-hover:opacity-100"
+                          className="ob-btn h-6 w-6"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Copy className="h-3.5 w-3.5" />
                         </button>
-                      )}
+
+                        {boards.length > 1 && isOwn && (
+                          <button
+                            type="button"
+                            data-delete-board={b.id}
+                            title="Board löschen"
+                            onClick={async (e) => {
+                              e.stopPropagation()
+                              const nextId = await deleteBoard(b.id)
+                              if (nextId) setLastBoardId(nextId)
+                              clearSelection()
+                              showToast('Board gelöscht', 'info')
+                            }}
+                            className="ob-btn ob-btn-danger h-6 w-6"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )
                 })}
@@ -360,6 +392,24 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
                   className="ob-btn w-full justify-start px-2 py-1.5 text-xs"
                 >
                   Aktuelles Board umbenennen
+                </button>
+                <button
+                  id="duplicate-current-board-btn"
+                  type="button"
+                  onClick={async () => {
+                    const copyId = await duplicateBoard(doc.meta.id)
+                    if (copyId) {
+                      setLastBoardId(copyId)
+                      clearSelection()
+                      setBoardMenuOpen(false)
+                      requestAnimationFrame(onZoomToFit)
+                      showToast(`„${doc.meta.title} (Kopie)“ erstellt`, 'success')
+                    }
+                  }}
+                  className="ob-btn w-full justify-start px-2 py-1.5 text-xs"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Aktuelles Board duplizieren
                 </button>
                 {isCloudSession && (
                   <button
@@ -380,23 +430,67 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
         )}
       </div>
 
-      {/* Right: Collaborators, Share/Freigaben, Undo/Redo, Templates, JSON Export/Import, Theme, Auth */}
+      {/* Center: Live Follow Mode Banner (never overlaps PropertyBar) */}
+      {followingPeer && (
+        <div
+          id="follow-mode-banner"
+          className="ob-panel-lg ob-animate-in pointer-events-auto flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium"
+          style={{ borderColor: followingPeer.color }}
+        >
+          <span
+            className="h-2 w-2 animate-pulse rounded-full"
+            style={{ backgroundColor: followingPeer.color }}
+          />
+          <Navigation
+            className="h-3.5 w-3.5 shrink-0"
+            style={{ color: followingPeer.color }}
+          />
+          <span className="max-w-[180px] truncate">
+            Du folgst <strong>{followingPeer.name}</strong>
+          </span>
+          <button
+            id="stop-follow-btn"
+            type="button"
+            onClick={() => setFollowingClientId(null)}
+            className="ob-btn h-5 rounded-full bg-(--ob-surface-subtle) px-2 text-[11px]"
+          >
+            <X className="h-3 w-3" />
+            Beenden
+          </button>
+        </div>
+      )}
+
+      {/* Right: Collaborators, Share/Freigaben, Undo/Redo, Templates, Search, Export/Import, Theme, Auth */}
       <div className="pointer-events-auto flex items-center gap-2">
         {/* Live Collaborators + Share & Overview Controls */}
         {((isCloudSession && !isExternalShareView) || collaborators.length > 0) && (
           <div className="ob-panel flex items-center gap-1 rounded-xl px-1.5 py-1.5">
             {collaborators.length > 0 && (
               <div className="flex items-center -space-x-1.5 px-0.5">
-                {collaborators.slice(0, 4).map((peer) => (
-                  <span
-                    key={peer.clientId}
-                    title={`${peer.name} (live aktiv)`}
-                    className="flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold text-white ring-2 ring-(--ob-surface)"
-                    style={{ backgroundColor: peer.color }}
-                  >
-                    {initialsOf(peer.name)}
-                  </span>
-                ))}
+                {collaborators.slice(0, 4).map((peer) => {
+                  const isFollowing = followingClientId === peer.clientId
+                  return (
+                    <button
+                      key={peer.clientId}
+                      type="button"
+                      data-peer-avatar={peer.clientId}
+                      onClick={() => handleToggleFollow(peer.clientId, peer.name)}
+                      title={
+                        isFollowing
+                          ? `Folgen von ${peer.name} beenden`
+                          : `${peer.name} folgen (Ansicht synchronisieren)`
+                      }
+                      className={`relative flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[10px] font-bold text-white transition-transform hover:z-10 hover:scale-110 ${
+                        isFollowing
+                          ? 'z-10 ring-2 ring-(--ob-accent) ring-offset-1 ring-offset-(--ob-surface)'
+                          : 'ring-2 ring-(--ob-surface)'
+                      }`}
+                      style={{ backgroundColor: peer.color }}
+                    >
+                      {initialsOf(peer.name)}
+                    </button>
+                  )
+                })}
                 {collaborators.length > 4 && (
                   <span className="flex h-6 w-6 items-center justify-center rounded-full bg-(--ob-surface-subtle) text-[10px] font-semibold ring-2 ring-(--ob-surface)">
                     +{collaborators.length - 4}
@@ -487,17 +581,30 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
             </>
           )}
 
+          {/* Board Search */}
+          <button
+            id="board-search-btn"
+            type="button"
+            className={`ob-btn h-7 w-7 ${searchOpen ? 'ob-btn-active' : ''}`}
+            title="Auf dem Board suchen (Strg+F)"
+            onClick={() => setSearchOpen(!searchOpen)}
+          >
+            <Search className="h-4 w-4" />
+          </button>
+
+          {/* Export Modal (PNG, PDF/Print, Markdown, JSON) */}
+          <button
+            id="open-export-btn"
+            type="button"
+            className="ob-btn h-7 w-7"
+            title="Exportieren (PNG, PDF, Markdown, JSON)"
+            onClick={() => setExportModalOpen(true)}
+          >
+            <Download className="h-4 w-4" />
+          </button>
+
           {!isExternalShareView && (
             <>
-              <button
-                id="export-json-btn"
-                type="button"
-                className="ob-btn h-7 w-7"
-                title="JSON-Backup exportieren"
-                onClick={() => void handleExportJson()}
-              >
-                <Download className="h-4 w-4" />
-              </button>
               <button
                 id="import-json-btn"
                 type="button"
@@ -514,9 +621,10 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
                 className="hidden"
                 onChange={(e) => void handleImportJson(e)}
               />
-              <div className="mx-1 h-4 w-px bg-(--ob-border)" />
             </>
           )}
+
+          <div className="mx-1 h-4 w-px bg-(--ob-border)" />
 
           {isExternalShareView && (
             <>
@@ -579,3 +687,4 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
     </header>
   )
 }
+

@@ -22,12 +22,14 @@ const SHORTCUT_GROUPS: Array<{
       { keys: 'Tab', desc: 'Unterknoten (Child) erstellen' },
       { keys: 'Enter', desc: 'Geschwisterknoten (Sibling) erstellen' },
       { keys: 'Shift + Enter', desc: 'Mehr Text, Aufzählungen & Checklisten im Knoten' },
+      { keys: 'Alt + ↑ / ↓', desc: 'Geschwisterknoten nach oben / unten umsortieren' },
       { keys: 'Doppelklick', desc: 'Knotentext / Notizen bearbeiten' },
     ],
   },
   {
     title: 'Bearbeiten & Navigation',
     items: [
+      { keys: 'Strg/⌘ + F', desc: 'Auf dem Board suchen & zu Treffern springen' },
       { keys: 'Strg/⌘ + Z', desc: 'Rückgängig' },
       { keys: 'Strg/⌘ + Shift + Z', desc: 'Wiederherstellen' },
       { keys: 'Strg/⌘ + C / V', desc: 'Elemente oder Bilder kopieren & einfügen' },

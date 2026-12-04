@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { UploadCloud } from 'lucide-react'
-import type { BoardNode, GroupId, NodeId, Point, Rect } from '../types/board'
+import type { BoardNode, GroupId, NodeId, Point, Rect, ViewportState } from '../types/board'
 import { useBoardStore } from '../store/boardStore'
 import { useUIStore } from '../store/uiStore'
 import {
+  clampZoom,
   getNodesBoundingBox,
   normalizeRect,
   rectsIntersect,
@@ -12,11 +13,11 @@ import {
 } from './geometry'
 import { getHiddenMindmapNodeIds, getMindmapDescendants } from '../mindmap/layout'
 import { EdgeLayer, type DraftConnection } from './EdgeLayer'
-import { NodeFrame, type ResizeHandle } from './NodeFrame'
+import { NodeFrame, type NodeRemotePeerBadge, type ResizeHandle } from './NodeFrame'
 import { MiniMap } from './MiniMap'
 import { RemoteCursors } from './RemoteCursors'
 import { importMediaFiles } from '../utils/fileImport'
-import { updateLocalPresence } from '../services/realtimeService'
+import { updateLocalPresence, useRealtimeStore } from '../services/realtimeService'
 
 interface InfiniteCanvasProps {
   canvasContainerRef: React.RefObject<HTMLDivElement | null>
@@ -43,6 +44,7 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
   const editingEdgeId = useUIStore((s) => s.editingEdgeId)
   const setEditingNodeId = useUIStore((s) => s.setEditingNodeId)
   const collapsedMindmapIds = useUIStore((s) => s.collapsedMindmapIds)
+  const searchHighlightNodeId = useUIStore((s) => s.searchHighlightNodeId)
   const openPdfModal = useUIStore((s) => s.openPdfModal)
   const gridEnabled = useUIStore((s) => s.gridEnabled)
   const snapToGrid = useUIStore((s) => s.snapToGrid)
@@ -51,6 +53,8 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
   const theme = useUIStore((s) => s.theme)
   const readOnlyMode = useUIStore((s) => s.readOnlyMode)
   const showToast = useUIStore((s) => s.showToast)
+
+  const peerActivities = useRealtimeStore((s) => s.peerActivities)
 
   const [spacePressed, setSpacePressed] = useState(false)
   const [marquee, setMarquee] = useState<Rect | null>(null)
@@ -102,6 +106,14 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
     }
   }, [])
 
+  // Cancel Follow Mode whenever the local user manually moves or zooms the canvas
+  const cancelFollowMode = useCallback(() => {
+    const ui = useUIStore.getState()
+    if (ui.followingClientId) {
+      ui.setFollowingClientId(null)
+    }
+  }, [])
+
   // Non-passive wheel listener for smooth zoom-to-cursor & 2-finger trackpad pan
   useEffect(() => {
     const el = canvasContainerRef.current
@@ -111,6 +123,7 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
       e.preventDefault()
       const rect = el.getBoundingClientRect()
       const state = useUIStore.getState()
+      if (state.followingClientId) state.setFollowingClientId(null)
 
       if (e.ctrlKey || e.metaKey) {
         const factor = Math.exp(-e.deltaY * 0.0028)
@@ -133,6 +146,30 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
 
   const selectedNodeSet = useMemo(() => new Set(selectedNodeIds), [selectedNodeIds])
 
+  // Map remote collaborators' selected / actively edited nodes for live focus rings & name badges
+  const remotePeerByNodeId = useMemo(() => {
+    const map: Record<NodeId, NodeRemotePeerBadge> = {}
+    const activities = Object.values(peerActivities)
+    for (const act of activities) {
+      for (const nid of act.selectedNodeIds) {
+        if (!map[nid]) {
+          map[nid] = { name: act.name, color: act.color, isEditing: false }
+        }
+      }
+    }
+    // Active editing always takes visual precedence over passive selection
+    for (const act of activities) {
+      if (act.editingNodeId) {
+        map[act.editingNodeId] = {
+          name: act.name,
+          color: act.color,
+          isEditing: true,
+        }
+      }
+    }
+    return map
+  }, [peerActivities])
+
   // Viewport culling with generous buffer for crisp pan performance
   const allVisibleNodes = useMemo(
     () => Object.values(doc.nodes).filter((n) => !hiddenMindmapIds.has(n.id)),
@@ -151,9 +188,17 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
       (n) =>
         selectedNodeSet.has(n.id) ||
         editingNodeId === n.id ||
+        searchHighlightNodeId === n.id ||
         rectsIntersect(n, vpRect),
     )
-  }, [allVisibleNodes, viewport, canvasSize, selectedNodeSet, editingNodeId])
+  }, [
+    allVisibleNodes,
+    viewport,
+    canvasSize,
+    selectedNodeSet,
+    editingNodeId,
+    searchHighlightNodeId,
+  ])
 
   // Visual group frames around grouped nodes
   const groupBoxes = useMemo(() => {
@@ -186,6 +231,7 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
 
   const startPanning = useCallback(
     (startX: number, startY: number) => {
+      cancelFollowMode()
       let lastX = startX
       let lastY = startY
       const onMove = (ev: MouseEvent) => {
@@ -202,7 +248,7 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
       window.addEventListener('mousemove', onMove)
       window.addEventListener('mouseup', onUp)
     },
-    [panBy],
+    [cancelFollowMode, panBy],
   )
 
   const handleStartConnect = useCallback(
@@ -590,6 +636,447 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
     [commitNodeTransaction, previewNodeUpdates, readOnlyMode],
   )
 
+  /* ------------------------------------------------------------------------ */
+  /* Touch, iPad & Smartboard Gesture Handlers (Pinch-to-Zoom, Pan, Drag)     */
+  /* ------------------------------------------------------------------------ */
+  const canvasTouchRef = useRef<
+    | {
+        mode: 'pan'
+        startX: number
+        startY: number
+        lastX: number
+        lastY: number
+        moved: boolean
+      }
+    | {
+        mode: 'pinch'
+        startDist: number
+        startViewport: ViewportState
+        worldMid: Point
+      }
+    | null
+  >(null)
+
+  const lastNodeTapRef = useRef<{ nodeId: NodeId; time: number; x: number; y: number } | null>(
+    null,
+  )
+
+  const openNodeForEdit = useCallback(
+    (node: BoardNode) => {
+      if (node.type === 'pdf') {
+        openPdfModal({
+          nodeId: node.id,
+          assetId: node.assetId,
+          title: node.title,
+          initialPage: node.currentPage || 1,
+        })
+        return
+      }
+      if (readOnlyMode) return
+      if (node.type === 'card') {
+        selectNodes([node.id])
+        setEditingNodeId(node.id)
+      } else if (node.type === 'mindmap') {
+        if (node.notes?.trim() && (node.width < 360 || node.height < 260)) {
+          useBoardStore.getState().updateNode(
+            node.id,
+            (curr) =>
+              curr.type === 'mindmap'
+                ? {
+                    ...curr,
+                    width: Math.max(curr.width, 360),
+                    height: Math.max(curr.height, 260),
+                  }
+                : curr,
+            'Mindmap-Notiz bearbeiten',
+          )
+        }
+        selectNodes([node.id])
+        setEditingNodeId(node.id)
+      }
+    },
+    [openPdfModal, readOnlyMode, selectNodes, setEditingNodeId],
+  )
+
+  const startPinchGesture = useCallback(
+    (t1: React.Touch, t2: React.Touch, rect: DOMRect) => {
+      cancelFollowMode()
+      const vp = useUIStore.getState().viewport
+      const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY)
+      const midX = (t1.clientX + t2.clientX) / 2 - rect.left
+      const midY = (t1.clientY + t2.clientY) / 2 - rect.top
+      canvasTouchRef.current = {
+        mode: 'pinch',
+        startDist: Math.max(12, dist),
+        startViewport: vp,
+        worldMid: {
+          x: (midX - vp.x) / vp.zoom,
+          y: (midY - vp.y) / vp.zoom,
+        },
+      }
+    },
+    [cancelFollowMode],
+  )
+
+  const handleCanvasTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const container = canvasContainerRef.current
+    if (!container) return
+    const rect = container.getBoundingClientRect()
+
+    if (e.touches.length === 2) {
+      startPinchGesture(e.touches[0], e.touches[1], rect)
+      return
+    }
+
+    if (e.touches.length !== 1) return
+    const t = e.touches[0]
+
+    // Place card or mindmap on empty-canvas tap when creation tool is active
+    if (!readOnlyMode && (activeTool === 'card' || activeTool === 'mindmap')) {
+      const worldPt = screenToWorld(t.clientX, t.clientY, viewport, rect)
+      const snappedPt: Point = {
+        x: snapValue(worldPt.x, gridSize, snapToGrid),
+        y: snapValue(worldPt.y, gridSize, snapToGrid),
+      }
+      const id = activeTool === 'card' ? addCard(snappedPt) : addMindmapRoot(snappedPt)
+      selectNodes([id])
+      setEditingNodeId(id)
+      setActiveTool('select')
+      canvasTouchRef.current = null
+      return
+    }
+
+    canvasTouchRef.current = {
+      mode: 'pan',
+      startX: t.clientX,
+      startY: t.clientY,
+      lastX: t.clientX,
+      lastY: t.clientY,
+      moved: false,
+    }
+  }
+
+  const handleCanvasTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const container = canvasContainerRef.current
+    if (!container) return
+    const rect = container.getBoundingClientRect()
+
+    if (e.touches.length === 2) {
+      const state = canvasTouchRef.current
+      if (!state || state.mode !== 'pinch') {
+        startPinchGesture(e.touches[0], e.touches[1], rect)
+        return
+      }
+      const t1 = e.touches[0]
+      const t2 = e.touches[1]
+      const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY)
+      const midX = (t1.clientX + t2.clientX) / 2 - rect.left
+      const midY = (t1.clientY + t2.clientY) / 2 - rect.top
+      const nextZoom = clampZoom(state.startViewport.zoom * (dist / state.startDist))
+      setViewport({
+        zoom: nextZoom,
+        x: midX - state.worldMid.x * nextZoom,
+        y: midY - state.worldMid.y * nextZoom,
+      })
+      return
+    }
+
+    const state = canvasTouchRef.current
+    if (e.touches.length === 1 && state?.mode === 'pan') {
+      const t = e.touches[0]
+      const dx = t.clientX - state.lastX
+      const dy = t.clientY - state.lastY
+      if (!state.moved && Math.hypot(t.clientX - state.startX, t.clientY - state.startY) >= 4) {
+        state.moved = true
+        cancelFollowMode()
+      }
+      if (state.moved) {
+        state.lastX = t.clientX
+        state.lastY = t.clientY
+        panBy(dx, dy)
+      }
+    }
+  }
+
+  const handleCanvasTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const state = canvasTouchRef.current
+    if (e.touches.length === 0) {
+      if (state?.mode === 'pan' && !state.moved) {
+        // Plain tap on empty canvas clears selection
+        clearSelection()
+      }
+      canvasTouchRef.current = null
+    } else if (e.touches.length === 1 && state?.mode === 'pinch') {
+      // Transition cleanly from 2-finger pinch to 1-finger pan
+      const t = e.touches[0]
+      canvasTouchRef.current = {
+        mode: 'pan',
+        startX: t.clientX,
+        startY: t.clientY,
+        lastX: t.clientX,
+        lastY: t.clientY,
+        moved: true,
+      }
+    }
+  }
+
+  const handleNodeTouchStart = useCallback(
+    (e: React.TouchEvent, node: BoardNode) => {
+      // Let 2-finger pinch bubble to canvas
+      if (e.touches.length >= 2) return
+      if (activeTool === 'pan' || spacePressed || readOnlyMode) return
+      if (editingNodeId === node.id) return
+
+      e.stopPropagation()
+
+      const touch = e.touches[0]
+      if (!touch) return
+      const now = Date.now()
+      const lastTap = lastNodeTapRef.current
+
+      // Double-tap opens edit mode or PDF reader
+      if (
+        lastTap &&
+        lastTap.nodeId === node.id &&
+        now - lastTap.time < 320 &&
+        Math.hypot(touch.clientX - lastTap.x, touch.clientY - lastTap.y) < 28
+      ) {
+        lastNodeTapRef.current = null
+        openNodeForEdit(node)
+        return
+      }
+      lastNodeTapRef.current = {
+        nodeId: node.id,
+        time: now,
+        x: touch.clientX,
+        y: touch.clientY,
+      }
+
+      if (editingNodeId && editingNodeId !== node.id) {
+        setEditingNodeId(null)
+      }
+
+      const currentNodes = useBoardStore.getState().document.nodes
+      const currentSelected = useUIStore.getState().selectedNodeIds
+      let clickedIds: NodeId[] = [node.id]
+      if (node.groupId) {
+        clickedIds = Object.values(currentNodes)
+          .filter((n) => n.groupId === node.groupId)
+          .map((n) => n.id)
+      }
+
+      const dragSelection = currentSelected.includes(node.id) ? currentSelected : clickedIds
+      if (!currentSelected.includes(node.id)) {
+        selectNodes(dragSelection)
+      }
+
+      const localCollapsed = useUIStore.getState().collapsedMindmapIds
+      const idsToMove = new Set<NodeId>(dragSelection)
+      for (const id of dragSelection) {
+        const n = currentNodes[id]
+        if (n?.type === 'mindmap' && (n.parentId === null || Boolean(localCollapsed[n.id]))) {
+          for (const descId of getMindmapDescendants(currentNodes, id)) {
+            idsToMove.add(descId)
+          }
+        }
+      }
+
+      const touchId = touch.identifier
+      const startClientX = touch.clientX
+      const startClientY = touch.clientY
+      const beforeSnapshot: Record<NodeId, BoardNode> = {}
+      for (const id of idsToMove) {
+        if (currentNodes[id]) beforeSnapshot[id] = currentNodes[id]
+      }
+
+      let latestUpdates: Record<NodeId, BoardNode> | null = null
+      let didMove = false
+
+      const cleanup = () => {
+        window.removeEventListener('touchmove', onMove)
+        window.removeEventListener('touchend', onEnd)
+        window.removeEventListener('touchcancel', onEnd)
+      }
+
+      const onMove = (ev: TouchEvent) => {
+        // Abort 1-finger node drag if a second finger enters (switch to pinch)
+        if (ev.touches.length > 1) {
+          cleanup()
+          if (didMove && latestUpdates) {
+            commitNodeTransaction(beforeSnapshot, latestUpdates, 'Elemente verschieben')
+          }
+          return
+        }
+        const activeTouch = Array.from(ev.touches).find((item) => item.identifier === touchId)
+        if (!activeTouch) return
+        const dist = Math.hypot(
+          activeTouch.clientX - startClientX,
+          activeTouch.clientY - startClientY,
+        )
+        if (!didMove && dist < 6) return
+        didMove = true
+        lastNodeTapRef.current = null
+        ev.preventDefault()
+
+        const ui = useUIStore.getState()
+        const rawDx = (activeTouch.clientX - startClientX) / ui.viewport.zoom
+        const rawDy = (activeTouch.clientY - startClientY) / ui.viewport.zoom
+
+        const anchorBefore = beforeSnapshot[node.id]
+        let dx = rawDx
+        let dy = rawDy
+        if (ui.snapToGrid && anchorBefore) {
+          const snappedX = snapValue(anchorBefore.x + rawDx, ui.gridSize, true)
+          const snappedY = snapValue(anchorBefore.y + rawDy, ui.gridSize, true)
+          dx = snappedX - anchorBefore.x
+          dy = snappedY - anchorBefore.y
+        }
+
+        const updates: Record<NodeId, BoardNode> = {}
+        const ts = Date.now()
+        for (const [id, orig] of Object.entries(beforeSnapshot)) {
+          const moved: BoardNode = {
+            ...orig,
+            x: Math.round(orig.x + dx),
+            y: Math.round(orig.y + dy),
+            updatedAt: ts,
+          }
+          if (
+            moved.type === 'mindmap' &&
+            moved.parentId !== null &&
+            dragSelection.includes(id) &&
+            !dragSelection.includes(moved.rootId)
+          ) {
+            moved.isManuallyPositioned = true
+          }
+          updates[id] = moved
+        }
+
+        latestUpdates = updates
+        previewNodeUpdates(updates)
+      }
+
+      const onEnd = () => {
+        cleanup()
+        if (didMove && latestUpdates) {
+          commitNodeTransaction(beforeSnapshot, latestUpdates, 'Elemente verschieben')
+        }
+      }
+
+      window.addEventListener('touchmove', onMove, { passive: false })
+      window.addEventListener('touchend', onEnd)
+      window.addEventListener('touchcancel', onEnd)
+    },
+    [
+      activeTool,
+      commitNodeTransaction,
+      editingNodeId,
+      openNodeForEdit,
+      previewNodeUpdates,
+      readOnlyMode,
+      selectNodes,
+      setEditingNodeId,
+      spacePressed,
+    ],
+  )
+
+  const handleResizeTouchStart = useCallback(
+    (e: React.TouchEvent, node: BoardNode, handle: ResizeHandle) => {
+      if (readOnlyMode || e.touches.length !== 1) return
+      e.stopPropagation()
+      const touch = e.touches[0]
+      const touchId = touch.identifier
+      const startX = touch.clientX
+      const startY = touch.clientY
+      const orig = { ...node }
+      const ratio =
+        node.type === 'image' && node.naturalWidth > 0 && node.naturalHeight > 0
+          ? node.naturalWidth / node.naturalHeight
+          : orig.width / Math.max(1, orig.height)
+
+      const minW = node.type === 'mindmap' ? 120 : node.type === 'pdf' ? 240 : 140
+      const minH = node.type === 'mindmap' ? 38 : node.type === 'pdf' ? 260 : 80
+
+      let latest: BoardNode | null = null
+
+      const onMove = (ev: TouchEvent) => {
+        const activeTouch = Array.from(ev.touches).find((item) => item.identifier === touchId)
+        if (!activeTouch) return
+        ev.preventDefault()
+
+        const ui = useUIStore.getState()
+        const dx = (activeTouch.clientX - startX) / ui.viewport.zoom
+        const dy = (activeTouch.clientY - startY) / ui.viewport.zoom
+
+        let x = orig.x
+        let y = orig.y
+        let w = orig.width
+        let h = orig.height
+
+        const lockRatio = node.type === 'image' && node.aspectRatioLocked && handle.length === 2
+
+        if (handle.includes('e')) w = orig.width + dx
+        if (handle.includes('s')) h = orig.height + dy
+        if (handle.includes('w')) {
+          w = orig.width - dx
+          x = orig.x + dx
+        }
+        if (handle.includes('n')) {
+          h = orig.height - dy
+          y = orig.y + dy
+        }
+
+        if (ui.snapToGrid) {
+          w = snapValue(w, ui.gridSize, true)
+          if (!lockRatio) h = snapValue(h, ui.gridSize, true)
+          if (handle.includes('w')) x = orig.x + (orig.width - w)
+          if (handle.includes('n') && !lockRatio) y = orig.y + (orig.height - h)
+        }
+
+        if (lockRatio) {
+          w = Math.max(minW, w)
+          h = Math.max(minH, Math.round(w / ratio))
+          if (handle.includes('w')) x = orig.x + (orig.width - w)
+          if (handle.includes('n')) y = orig.y + (orig.height - h)
+        } else {
+          if (w < minW) {
+            if (handle.includes('w')) x = orig.x + orig.width - minW
+            w = minW
+          }
+          if (h < minH) {
+            if (handle.includes('n')) y = orig.y + orig.height - minH
+            h = minH
+          }
+        }
+
+        const updated: BoardNode = {
+          ...orig,
+          x: Math.round(x),
+          y: Math.round(y),
+          width: Math.round(w),
+          height: Math.round(h),
+          updatedAt: Date.now(),
+        }
+        latest = updated
+        previewNodeUpdates({ [orig.id]: updated })
+      }
+
+      const onEnd = () => {
+        window.removeEventListener('touchmove', onMove)
+        window.removeEventListener('touchend', onEnd)
+        window.removeEventListener('touchcancel', onEnd)
+        if (latest) {
+          commitNodeTransaction({ [orig.id]: orig }, { [orig.id]: latest }, 'Größe ändern')
+        }
+      }
+
+      window.addEventListener('touchmove', onMove, { passive: false })
+      window.addEventListener('touchend', onEnd)
+      window.addEventListener('touchcancel', onEnd)
+    },
+    [commitNodeTransaction, previewNodeUpdates, readOnlyMode],
+  )
+
   // Drag & Drop images / PDFs directly onto the board
   const handleDragOver = (e: React.DragEvent) => {
     if (readOnlyMode) return
@@ -634,7 +1121,7 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
     <div
       ref={canvasContainerRef}
       id="openboard-canvas"
-      className="relative h-full w-full overflow-hidden select-none"
+      className="relative h-full w-full touch-none overflow-hidden select-none"
       style={{
         cursor: canvasCursor,
         backgroundColor: 'var(--ob-canvas-bg)',
@@ -647,6 +1134,10 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
           : undefined,
       }}
       onMouseDown={handleCanvasMouseDown}
+      onTouchStart={handleCanvasTouchStart}
+      onTouchMove={handleCanvasTouchMove}
+      onTouchEnd={handleCanvasTouchEnd}
+      onTouchCancel={handleCanvasTouchEnd}
       onMouseMove={(e) => {
         const container = canvasContainerRef.current
         if (!container) return
@@ -710,11 +1201,15 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
                 connectHoverNodeId === node.id &&
                 draftConnection?.sourceNodeId !== node.id
               }
+              isSearchHighlighted={searchHighlightNodeId === node.id}
+              remotePeer={remotePeerByNodeId[node.id] ?? null}
               activeTool={activeTool}
               theme={theme}
               onNodeMouseDown={handleNodeMouseDown}
+              onNodeTouchStart={handleNodeTouchStart}
               onNodeDoubleClick={handleNodeDoubleClick}
               onResizeStart={handleResizeStart}
+              onResizeTouchStart={handleResizeTouchStart}
               onStartConnect={handleStartConnect}
               onConnectHoverChange={handleConnectHoverChange}
             />
@@ -780,6 +1275,7 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
             canvasHeight={canvasSize.height}
             theme={theme}
             onJumpToWorld={(wx, wy) => {
+              cancelFollowMode()
               setViewport({
                 ...viewport,
                 x: canvasSize.width / 2 - wx * viewport.zoom,
@@ -792,3 +1288,4 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
     </div>
   )
 }
+
