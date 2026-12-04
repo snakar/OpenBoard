@@ -3,6 +3,7 @@ export interface RuntimeEnv {
   OPENBOARD_SUPABASE_ANON_KEY?: string
   OPENBOARD_OIDC_PROVIDER?: string
   OPENBOARD_OIDC_LABEL?: string
+  OPENBOARD_OIDC_SCOPES?: string
   OPENBOARD_STORAGE_BUCKET?: string
   OPENBOARD_ALLOW_LOCAL_FALLBACK?: string
 }
@@ -19,6 +20,7 @@ export interface AppConfig {
   isCloudConfigured: boolean
   oidcProvider: string
   oidcLabel: string
+  oidcScopes: string
   storageBucket: string
   allowLocalFallback: boolean
 }
@@ -54,6 +56,12 @@ export function getAppConfig(): AppConfig {
       import.meta.env.VITE_OIDC_LABEL as string | undefined,
     ) || 'Authentik SSO'
 
+  const oidcScopes =
+    readVar(
+      rt.OPENBOARD_OIDC_SCOPES,
+      import.meta.env.VITE_OIDC_SCOPES as string | undefined,
+    ) || 'openid email profile'
+
   const storageBucket =
     readVar(
       rt.OPENBOARD_STORAGE_BUCKET,
@@ -77,6 +85,7 @@ export function getAppConfig(): AppConfig {
     isCloudConfigured,
     oidcProvider,
     oidcLabel,
+    oidcScopes,
     storageBucket,
     allowLocalFallback,
   }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  Building2,
   Calendar,
   Check,
   Clock,
@@ -9,6 +10,7 @@ import {
   Globe,
   LayoutTemplate,
   Link2,
+  Lock,
   Pencil,
   Search,
   Shield,
@@ -27,7 +29,6 @@ import {
   listAllMyShareLinks,
   listMyOwnedTemplates,
   setBoardTeamShared,
-  setTemplateShared,
   updateBoardShareLink,
 } from '../services/shareService'
 import {
@@ -56,6 +57,7 @@ function SharedOverviewDialog({ onZoomToFit }: SharedOverviewModalProps) {
   const refreshBoardsList = useBoardStore((s) => s.refreshBoardsList)
 
   const setOpen = useUIStore((s) => s.setSharedOverviewOpen)
+  const setTemplateModalOpen = useUIStore((s) => s.setTemplateModalOpen)
   const setLastBoardId = useUIStore((s) => s.setLastBoardId)
   const clearSelection = useUIStore((s) => s.clearSelection)
   const showToast = useUIStore((s) => s.showToast)
@@ -215,22 +217,6 @@ function SharedOverviewDialog({ onZoomToFit }: SharedOverviewModalProps) {
       showToast('Team-Freigabe beendet', 'info')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Freigabe konnte nicht geändert werden.')
-    }
-  }
-
-  const handleToggleTemplateShare = async (tpl: SharedTemplateSummary) => {
-    try {
-      const next = !tpl.isShared
-      await setTemplateShared(tpl.id, next)
-      setTemplates((prev) =>
-        prev.map((t) => (t.id === tpl.id ? { ...t, isShared: next } : t)),
-      )
-      showToast(
-        next ? 'Vorlage fürs Team freigegeben' : 'Vorlage auf Privat gestellt',
-        'info',
-      )
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Status konnte nicht geändert werden.')
     }
   }
 
@@ -679,17 +665,34 @@ function SharedOverviewDialog({ onZoomToFit }: SharedOverviewModalProps) {
                                 </div>
                               </div>
 
-                              <button
-                                type="button"
-                                onClick={() => void handleToggleTemplateShare(tpl)}
-                                className={`ob-btn h-7 px-3 text-xs ${
-                                  tpl.isShared
-                                    ? 'ob-btn-active'
-                                    : 'border border-(--ob-border-strong)'
-                                }`}
-                              >
-                                {tpl.isShared ? 'Im Team geteilt' : 'Nur privat'}
-                              </button>
+                                <div className="flex items-center gap-2">
+                                  {tpl.scope === 'global' ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/12 px-2.5 py-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
+                                      <Globe className="h-3 w-3" />
+                                      Global
+                                    </span>
+                                  ) : tpl.scope === 'dsn' ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                      <Building2 className="h-3 w-3" />
+                                      DSN {tpl.dsn}
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-(--ob-surface-subtle) px-2.5 py-1 text-[11px] font-medium text-(--ob-text-muted)">
+                                      <Lock className="h-3 w-3" />
+                                      Nur privat
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpen(false)
+                                      setTemplateModalOpen(true)
+                                    }}
+                                    className="ob-btn h-7 border border-(--ob-border-strong) px-2.5 text-xs"
+                                  >
+                                    Verwalten
+                                  </button>
+                                </div>
                             </div>
                           ))}
                         </div>

@@ -81,6 +81,7 @@ export default function App() {
   const initialized = useBoardStore((s) => s.initialized)
   const activeBoardId = useBoardStore((s) => s.document.meta.id)
   const initialize = useBoardStore((s) => s.initialize)
+  const refreshTemplates = useBoardStore((s) => s.refreshTemplates)
   const loadSharedBoardDocument = useBoardStore((s) => s.loadSharedBoardDocument)
   const applyRemotePatch = useBoardStore((s) => s.applyRemotePatch)
   const mergeRemoteDocument = useBoardStore((s) => s.mergeRemoteDocument)
@@ -280,7 +281,23 @@ export default function App() {
   const authUserName = authUser?.name ?? ''
   const authUserColor = authUser?.color ?? '#2563eb'
   const authUserAvatar = authUser?.avatarUrl
+  const authUserDsn = authUser?.dsn ?? null
+  const authUserIsGlobalAdmin = Boolean(authUser?.isGlobalAdmin)
+  const authUserIsSiteAdmin = Boolean(authUser?.isSiteAdmin)
   const collaboratorCount = useRealtimeStore((s) => s.collaborators.length)
+
+  // Refresh scoped templates when OIDC DSN / admin claims finish hydrating
+  useEffect(() => {
+    if (!initialized || !canLoadNormalWorkspace) return
+    void refreshTemplates()
+  }, [
+    initialized,
+    canLoadNormalWorkspace,
+    authUserDsn,
+    authUserIsGlobalAdmin,
+    authUserIsSiteAdmin,
+    refreshTemplates,
+  ])
 
   // Keep ?board=<id> synced in URL and maintain Supabase Realtime collaboration channel
   useEffect(() => {
@@ -308,6 +325,10 @@ export default function App() {
           name: authUserName,
           avatarUrl: authUserAvatar,
           color: authUserColor,
+          dsn: null,
+          isSiteAdmin: false,
+          isGlobalAdmin: false,
+          groups: [],
         }
       : null
 
@@ -318,6 +339,10 @@ export default function App() {
         email: '',
         name: shareSessionLabel || 'Gast',
         color: pickGuestColor(clientId),
+        dsn: null,
+        isSiteAdmin: false,
+        isGlobalAdmin: false,
+        groups: [],
       }
       connectBoardRealtime({
         boardId: shareSessionBoardId,

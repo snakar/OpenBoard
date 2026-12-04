@@ -5,6 +5,7 @@ import type {
   ShareAccessLevel,
   SharedTemplateSummary,
   TemplateId,
+  TemplateScope,
 } from '../types/board'
 import { createId } from '../utils/ids'
 import { getSupabaseClient } from './supabaseClient'
@@ -29,6 +30,8 @@ interface OwnedTemplateRow {
   category: string
   description: string
   is_shared: boolean
+  scope?: TemplateScope
+  dsn?: string | null
   payload: { nodes?: unknown[] } | null
   created_at: string
 }
@@ -225,37 +228,63 @@ export async function listMyOwnedTemplates(
   const supabase = getSupabaseClient()
   if (!supabase) return []
 
-  const { data, error } = await supabase
+  let rows: OwnedTemplateRow[] = []
+  const primary = await supabase
     .from('templates')
-    .select('id, name, category, description, is_shared, payload, created_at')
+    .select('id, name, category, description, is_shared, scope, dsn, payload, created_at')
     .eq('owner_id', ownerId)
     .order('created_at', { ascending: false })
 
-  if (error) return []
+  if (primary.error) {
+    const legacy = await supabase
+      .from('templates')
+      .select('id, name, category, description, is_shared, payload, created_at')
+      .eq('owner_id', ownerId)
+      .order('created_at', { ascending: false })
+    if (legacy.error) return []
+    rows = (legacy.data ?? []) as OwnedTemplateRow[]
+  } else {
+    rows = (primary.data ?? []) as OwnedTemplateRow[]
+  }
 
-  return ((data ?? []) as OwnedTemplateRow[]).map((row) => ({
-    id: row.id,
-    name: row.name,
-    category: row.category,
-    description: row.description,
-    isShared: Boolean(row.is_shared),
-    nodeCount: Array.isArray(row.payload?.nodes) ? row.payload.nodes.length : 0,
-    createdAt: new Date(row.created_at).getTime(),
-  }))
+  return rows.map((row) => {
+    const scope: TemplateScope =
+      row.scope === 'global' || row.scope === 'dsn' || row.scope === 'private'
+        ? row.scope
+        : 'private'
+    return {
+      id: row.id,
+      name: row.name,
+      category: row.category,
+      description: row.description,
+      scope,
+      dsn: scope === 'dsn' ? (row.dsn?.trim() || null) : null,
+      isShared: scope !== 'private',
+      nodeCount: Array.isArray(row.payload?.nodes) ? row.payload.nodes.length : 0,
+      createdAt: new Date(row.created_at).getTime(),
+    }
+  })
 }
 
-export async function setTemplateShared(
+export async function setTemplateScope(
   templateId: TemplateId,
-  isShared: boolean,
+  scope: TemplateScope,
+  dsn: string | null = null,
 ): Promise<void> {
   const supabase = getSupabaseClient()
   if (!supabase) return
+  const normalizedDsn = scope === 'dsn' ? (dsn?.trim() || null) : null
   const { error } = await supabase
     .from('templates')
-    .update({ is_shared: isShared })
+    .update({
+      scope,
+      dsn: normalizedDsn,
+      is_shared: scope !== 'private',
+      updated_at: new Date().toISOString(),
+    })
     .eq('id', templateId)
   if (error) {
-    throw new Error(`Vorlagen-Freigabe konnte nicht geändert werden: ${error.message}`)
+    throw new Error(`Vorlagen-Geltungsbereich konnte nicht geändert werden: ${error.message}`)
   }
 }
 

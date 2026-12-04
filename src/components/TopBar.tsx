@@ -667,7 +667,17 @@ export function TopBar({ onZoomToFit }: TopBarProps) {
               <div
                 className="flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold text-white"
                 style={{ backgroundColor: authUser.color }}
-                title={`${authUser.name}${authUser.email ? ` (${authUser.email})` : ''}`}
+                title={[
+                  `${authUser.name}${authUser.email ? ` (${authUser.email})` : ''}`,
+                  authUser.dsn ? `DSN: ${authUser.dsn}` : 'Keine DSN',
+                  authUser.isGlobalAdmin
+                    ? 'Global-Admin (authentik Admins)'
+                    : authUser.isSiteAdmin
+                      ? 'Standort-Admin (openboard-admin)'
+                      : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               >
                 {initialsOf(authUser.name)}
               </div>

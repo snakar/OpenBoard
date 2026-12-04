@@ -174,11 +174,15 @@ export interface BoardShareLink {
   lastAccessedAt: number | null
 }
 
+export type TemplateScope = 'global' | 'dsn' | 'private'
+
 export interface SharedTemplateSummary {
   id: TemplateId
   name: string
   category: string
   description: string
+  scope: TemplateScope
+  dsn: string | null
   isShared: boolean
   nodeCount: number
   createdAt: number
@@ -204,10 +208,15 @@ export interface BoardTemplate {
   description: string
   category: string
   isBuiltIn: boolean
+  scope?: TemplateScope
+  dsn?: string | null
+  ownerId?: string
+  createdByName?: string
   nodes: BoardNode[]
   edges: BoardEdge[]
   assets?: EmbeddedAsset[]
   createdAt: number
+  updatedAt?: number
 }
 
 export interface BoardExportBundle {

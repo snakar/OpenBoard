@@ -5,6 +5,7 @@ import type {
   BoardSummary,
   BoardTemplate,
   TemplateId,
+  TemplateScope,
 } from '../types/board'
 import { getAppConfig } from '../config/env'
 import { getSupabaseClient } from './supabaseClient'
@@ -26,8 +27,12 @@ interface TemplateRow {
   description: string
   category: string
   is_shared: boolean
+  scope?: TemplateScope
+  dsn?: string | null
+  created_by_name?: string
   payload: BoardTemplate
   created_at: string
+  updated_at?: string
 }
 
 export async function fetchCloudBoardSummaries(): Promise<BoardSummary[]> {
@@ -189,31 +194,76 @@ export async function fetchCloudTemplates(): Promise<BoardTemplate[]> {
   const supabase = getSupabaseClient()
   if (!supabase) return []
 
-  const { data, error } = await supabase
+  let rows: TemplateRow[] = []
+
+  const primary = await supabase
     .from('templates')
-    .select('id, owner_id, name, description, category, is_shared, payload, created_at')
-    .order('created_at', { ascending: false })
+    .select(
+      'id, owner_id, name, description, category, is_shared, scope, dsn, created_by_name, payload, created_at, updated_at',
+    )
+    .order('updated_at', { ascending: false })
 
-  if (error) return []
+  if (primary.error) {
+    // Graceful fallback if SQL migration 004 has not yet been applied
+    const legacy = await supabase
+      .from('templates')
+      .select('id, owner_id, name, description, category, is_shared, payload, created_at')
+      .order('created_at', { ascending: false })
+    if (legacy.error) return []
+    rows = (legacy.data ?? []) as TemplateRow[]
+  } else {
+    rows = (primary.data ?? []) as TemplateRow[]
+  }
 
-  return ((data ?? []) as TemplateRow[]).map((row) => ({
-    ...row.payload,
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    category: row.category,
-    isBuiltIn: false,
-    createdAt: new Date(row.created_at).getTime(),
-  }))
+  return rows.map((row) => {
+    const scope: TemplateScope =
+      row.scope === 'global' || row.scope === 'dsn' || row.scope === 'private'
+        ? row.scope
+        : 'private'
+    const dsn = scope === 'dsn' ? (row.dsn?.trim() || null) : null
+    return {
+      ...row.payload,
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      category: row.category,
+      isBuiltIn: false,
+      scope,
+      dsn,
+      ownerId: row.owner_id,
+      createdByName: row.created_by_name || row.payload?.createdByName || '',
+      createdAt: new Date(row.created_at).getTime(),
+      updatedAt: row.updated_at
+        ? new Date(row.updated_at).getTime()
+        : new Date(row.created_at).getTime(),
+    }
+  })
 }
 
 export async function upsertCloudTemplate(
   template: BoardTemplate,
-  ownerId: string,
-  isShared = true,
+  currentUserId: string,
+  currentUserName = '',
 ): Promise<void> {
   const supabase = getSupabaseClient()
   if (!supabase) return
+
+  const scope: TemplateScope =
+    template.scope === 'global' || template.scope === 'dsn' || template.scope === 'private'
+      ? template.scope
+      : 'private'
+  const dsn = scope === 'dsn' ? (template.dsn?.trim() || null) : null
+  const ownerId = template.ownerId || currentUserId
+  const createdByName = template.createdByName || currentUserName
+  const nowIso = new Date(template.updatedAt || Date.now()).toISOString()
+
+  const normalizedPayload: BoardTemplate = {
+    ...template,
+    scope,
+    dsn,
+    ownerId,
+    createdByName,
+  }
 
   const { error } = await supabase.from('templates').upsert(
     {
@@ -222,13 +272,26 @@ export async function upsertCloudTemplate(
       name: template.name,
       description: template.description,
       category: template.category,
-      is_shared: isShared,
-      payload: template,
+      is_shared: scope !== 'private',
+      scope,
+      dsn,
+      created_by_name: createdByName,
+      payload: normalizedPayload,
+      updated_at: nowIso,
     },
     { onConflict: 'id' },
   )
 
   if (error) {
+    if (/row-level security|permission denied/i.test(error.message)) {
+      throw new Error(
+        scope === 'global'
+          ? 'Keine Berechtigung: Globale Vorlagen dürfen nur von Mitgliedern der Gruppe „authentik Admins“ verwaltet werden.'
+          : scope === 'dsn'
+            ? 'Keine Berechtigung: Standort-Vorlagen dürfen nur von „openboard-admin“ der passenden Dienststelle (DSN) oder „authentik Admins“ verwaltet werden.'
+            : `Vorlage konnte nicht gespeichert werden: ${error.message}`,
+      )
+    }
     throw new Error(`Vorlage konnte nicht synchronisiert werden: ${error.message}`)
   }
 }
@@ -236,5 +299,8 @@ export async function upsertCloudTemplate(
 export async function deleteCloudTemplate(id: TemplateId): Promise<void> {
   const supabase = getSupabaseClient()
   if (!supabase) return
-  await supabase.from('templates').delete().eq('id', id)
+  const { error } = await supabase.from('templates').delete().eq('id', id)
+  if (error) {
+    throw new Error(`Vorlage konnte nicht gelöscht werden: ${error.message}`)
+  }
 }

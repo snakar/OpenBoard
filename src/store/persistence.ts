@@ -399,18 +399,30 @@ export async function getAssetObjectUrl(id: AssetId): Promise<string | null> {
 }
 
 export async function saveCustomTemplate(template: BoardTemplate): Promise<void> {
+  const auth = useAuthStore.getState()
+  const cloudUserId = getActiveCloudUserId()
+
+  const normalized: BoardTemplate = {
+    ...template,
+    scope: template.scope ?? 'private',
+    dsn: template.scope === 'dsn' ? (template.dsn?.trim() || null) : null,
+    ownerId: template.ownerId ?? cloudUserId ?? undefined,
+    createdByName: template.createdByName || auth.user?.name || '',
+    updatedAt: Date.now(),
+  }
+
+  if (cloudUserId) {
+    // Cloud write runs first so RLS permission rejections abort cleanly before caching locally
+    await upsertCloudTemplate(normalized, cloudUserId, auth.user?.name ?? '')
+  }
+
   const db = await getSafeDB()
   if (db) {
     try {
-      await db.put('templates', template)
+      await db.put('templates', normalized)
     } catch {
-      // Continue with cloud sync
+      // Non-fatal local cache write failure
     }
-  }
-
-  const cloudUserId = getActiveCloudUserId()
-  if (cloudUserId) {
-    await upsertCloudTemplate(template, cloudUserId, true)
   }
 }
 
@@ -419,7 +431,9 @@ export async function loadCustomTemplates(): Promise<BoardTemplate[]> {
   if (cloudUserId) {
     try {
       const cloudTemplates = await fetchCloudTemplates()
-      return cloudTemplates.sort((a, b) => b.createdAt - a.createdAt)
+      return cloudTemplates.sort(
+        (a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt),
+      )
     } catch {
       // Fall back to IndexedDB cache
     }
@@ -429,25 +443,25 @@ export async function loadCustomTemplates(): Promise<BoardTemplate[]> {
   if (!db) return []
   try {
     const list = await db.getAll('templates')
-    return list.sort((a, b) => b.createdAt - a.createdAt)
+    return list.sort((a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt))
   } catch {
     return []
   }
 }
 
 export async function deleteCustomTemplate(id: TemplateId): Promise<void> {
+  const cloudUserId = getActiveCloudUserId()
+  if (cloudUserId) {
+    await deleteCloudTemplate(id)
+  }
+
   const db = await getSafeDB()
   if (db) {
     try {
       await db.delete('templates', id)
     } catch {
-      // Continue with cloud delete
+      // Non-fatal local cache delete failure
     }
-  }
-
-  const cloudUserId = getActiveCloudUserId()
-  if (cloudUserId) {
-    await deleteCloudTemplate(id)
   }
 }
 

@@ -411,6 +411,7 @@ interface BoardStoreState {
   // Templates
   saveTemplate: (template: BoardTemplate) => Promise<void>
   removeCustomTemplate: (id: TemplateId) => Promise<void>
+  refreshTemplates: () => Promise<void>
   insertTemplateAt: (template: BoardTemplate, center: Point) => Promise<NodeId[]>
   getAllTemplates: () => BoardTemplate[]
 }
@@ -1790,6 +1791,11 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
 
     removeCustomTemplate: async (id) => {
       await deleteCustomTemplate(id)
+      const customTemplates = await loadCustomTemplates()
+      set({ customTemplates })
+    },
+
+    refreshTemplates: async () => {
       const customTemplates = await loadCustomTemplates()
       set({ customTemplates })
     },
