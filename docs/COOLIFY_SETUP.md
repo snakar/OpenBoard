@@ -17,6 +17,7 @@ Diese Anleitung richtet **OpenBoard** als Container in **Coolify** ein – inklu
    3. [003_guest_edit_uploads.sql](../supabase/migrations/003_guest_edit_uploads.sql) – Gast-Uploads bei bearbeitbaren Freigabelinks.
    4. [004_template_scopes_dsn.sql](../supabase/migrations/004_template_scopes_dsn.sql) – Rollenbasierte Vorlagen-Verwaltung (Global / Studienseminar-DSN / Privat) inkl. RLS.
    5. [005_oidc_custom_claims_allowlist.sql](../supabase/migrations/005_oidc_custom_claims_allowlist.sql) – schaltet die Authentik-Claims (`dsn`, `openboard-admin`, `groups`) in `auth.custom_oauth_providers.custom_claims_allowlist` frei.
+   6. [006_allow_any_file_uploads.sql](../supabase/migrations/006_allow_any_file_uploads.sql) – erlaubt neben Bildern & PDFs beliebige Dateitypen (Word, Excel, PowerPoint, ZIP, …) zum Ablegen & Herunterladen.
 3. Prüfe in den **Environment Variables** deines Supabase-Stacks in Coolify:
    ```env
    GOTRUE_SITE_URL=https://board.deine-domain.de

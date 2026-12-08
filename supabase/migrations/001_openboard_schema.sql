@@ -95,21 +95,14 @@ create policy "templates_delete_own"
   to authenticated
   using (owner_id = auth.uid());
 
--- 3. Privater Supabase Storage Bucket für Bilder & PDFs
+-- 3. Privater Supabase Storage Bucket für Bilder, PDFs & beliebige Dateien
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'openboard-assets',
   'openboard-assets',
   false,
   52428800, -- 50 MB pro Datei
-  array[
-    'application/pdf',
-    'image/png',
-    'image/jpeg',
-    'image/webp',
-    'image/gif',
-    'image/svg+xml'
-  ]
+  null      -- alle Dateitypen erlaubt (Office, ZIP, Bilder, PDFs, …)
 )
 on conflict (id) do update
   set file_size_limit = excluded.file_size_limit,

@@ -3,6 +3,7 @@ import type {
   BoardEdge,
   BoardNode,
   CardNode,
+  FileNode,
   GroupId,
   ImageNode,
   MindmapNode,
@@ -15,6 +16,7 @@ import type {
 import { computeConnectorGeometry, getNodesBoundingBox } from '../canvas/geometry'
 import { getHiddenMindmapNodeIds, getMindmapChildren } from '../mindmap/layout'
 import { getCardColorStyles, getEdgeColor } from './colors'
+import { formatFileSize, getFilePresentation } from './fileMeta'
 import { getAssetObjectUrl } from '../store/persistence'
 
 export type ExportBackgroundMode = 'theme' | 'light' | 'dark' | 'transparent'
@@ -585,6 +587,62 @@ function drawPdfNode(ctx: CanvasRenderingContext2D, node: PdfNode, theme: ThemeM
   ctx.restore()
 }
 
+function drawFileNode(ctx: CanvasRenderingContext2D, node: FileNode, theme: ThemeMode) {
+  ctx.save()
+  ctx.shadowColor = theme === 'dark' ? 'rgba(0,0,0,0.4)' : 'rgba(15,23,42,0.08)'
+  ctx.shadowBlur = 10
+  ctx.shadowOffsetY = 3
+
+  roundedRectPath(ctx, node.x, node.y, node.width, node.height, 12)
+  ctx.fillStyle = theme === 'dark' ? '#161b26' : '#ffffff'
+  ctx.fill()
+  ctx.shadowColor = 'transparent'
+
+  const pres = getFilePresentation(node.fileName, node.mimeType)
+
+  ctx.save()
+  roundedRectPath(ctx, node.x, node.y, node.width, node.height, 12)
+  ctx.clip()
+
+  const iconSize = 42
+  const iconX = node.x + 14
+  const iconY = node.y + (node.height - iconSize) / 2
+  roundedRectPath(ctx, iconX, iconY, iconSize, iconSize, 10)
+  ctx.fillStyle = `${pres.accentHex}22`
+  ctx.fill()
+
+  ctx.fillStyle = pres.accentHex
+  ctx.font = '700 10px Inter, system-ui, sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(pres.extLabel.slice(0, 5), iconX + iconSize / 2, iconY + iconSize / 2)
+
+  const textX = iconX + iconSize + 12
+  const maxTextW = Math.max(40, node.width - (iconSize + 40))
+
+  ctx.fillStyle = theme === 'dark' ? '#f1f5f9' : '#0f172a'
+  ctx.font = '600 13px Inter, system-ui, sans-serif'
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(node.fileName || 'Datei', textX, node.y + node.height / 2 - 9, maxTextW)
+
+  ctx.fillStyle = theme === 'dark' ? '#94a3b8' : '#64748b'
+  ctx.font = '500 11px Inter, system-ui, sans-serif'
+  ctx.fillText(
+    `${pres.extLabel} · ${formatFileSize(node.size)}`,
+    textX,
+    node.y + node.height / 2 + 10,
+    maxTextW,
+  )
+  ctx.restore()
+
+  roundedRectPath(ctx, node.x, node.y, node.width, node.height, 12)
+  ctx.strokeStyle = theme === 'dark' ? '#323a4a' : '#d6dde8'
+  ctx.lineWidth = 1.5
+  ctx.stroke()
+  ctx.restore()
+}
+
 export async function exportBoardToPng(
   doc: BoardDocument,
   options: {
@@ -716,6 +774,8 @@ export async function exportBoardToPng(
       drawImageNode(ctx, node, loadedImages.get(node.id) ?? null, renderTheme)
     } else if (node.type === 'pdf') {
       drawPdfNode(ctx, node, renderTheme)
+    } else if (node.type === 'file') {
+      drawFileNode(ctx, node, renderTheme)
     }
   }
 

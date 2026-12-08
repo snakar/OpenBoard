@@ -112,7 +112,10 @@ export async function createTemplateFromBoard(
   const embeddedAssets: EmbeddedAsset[] = []
   const seenAssets = new Set<AssetId>()
   for (const node of normalizedNodes) {
-    if ((node.type === 'image' || node.type === 'pdf') && !seenAssets.has(node.assetId)) {
+    if (
+      (node.type === 'image' || node.type === 'pdf' || node.type === 'file') &&
+      !seenAssets.has(node.assetId)
+    ) {
       seenAssets.add(node.assetId)
       const meta = doc.assets[node.assetId]
       const blob = await loadAssetBlob(node.assetId)
@@ -208,7 +211,7 @@ export async function instantiateTemplate(
       }
     }
 
-    if (base.type === 'image' || base.type === 'pdf') {
+    if (base.type === 'image' || base.type === 'pdf' || base.type === 'file') {
       return {
         ...base,
         assetId: assetIdMap.get(base.assetId) ?? base.assetId,

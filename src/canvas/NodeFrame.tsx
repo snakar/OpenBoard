@@ -3,6 +3,7 @@ import type { BoardNode, NodeId, ThemeMode, ToolType } from '../types/board'
 import { CardNodeView } from '../nodes/CardNodeView'
 import { MindmapNodeView } from '../nodes/MindmapNodeView'
 import { ImageNodeView } from '../nodes/ImageNodeView'
+import { FileNodeView } from '../nodes/FileNodeView'
 
 const PdfNodeView = lazy(() =>
   import('../nodes/PdfNodeView').then((m) => ({ default: m.PdfNodeView })),
@@ -117,6 +118,7 @@ export const NodeFrame = memo(function NodeFrame({
           <PdfNodeView node={node} />
         </Suspense>
       )}
+      {node.type === 'file' && <FileNodeView node={node} />}
 
       {/* Remote Collaborator Focus Ring & Editing Pill Badge */}
       {remotePeer && (

@@ -106,6 +106,8 @@ export function MiniMap({
             fill = '#ef4444'
           } else if (node.type === 'image') {
             fill = '#14b8a6'
+          } else if (node.type === 'file') {
+            fill = '#f59e0b'
           }
 
           return (

@@ -40,6 +40,15 @@ function getSearchableInfo(node: BoardNode): { haystack: string; label: string; 
       snippet: 'Bild',
     }
   }
+  if (node.type === 'file') {
+    const title = node.fileName || 'Datei'
+    const ext = title.includes('.') ? title.split('.').pop()?.toUpperCase() : 'DATEI'
+    return {
+      haystack: `${title} ${node.mimeType}`.toLowerCase(),
+      label: title,
+      snippet: ext || 'Datei',
+    }
+  }
   const title = node.title || 'PDF-Dokument'
   return {
     haystack: title.toLowerCase(),

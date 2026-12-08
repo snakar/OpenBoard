@@ -142,6 +142,11 @@ export async function uploadCloudAsset(
   })
 
   if (error && !/already exists|duplicate/i.test(error.message)) {
+    if (/mime type/i.test(error.message)) {
+      throw new Error(
+        `Dateityp wird vom Storage-Bucket noch blockiert (${error.message}). Bitte Migration 006_allow_any_file_uploads.sql in Supabase ausführen.`,
+      )
+    }
     throw new Error(`Datei-Upload zu Supabase Storage fehlgeschlagen: ${error.message}`)
   }
 }
@@ -174,7 +179,7 @@ export async function fetchReferencedCloudAssetIds(
       referenced.add(id)
     }
     for (const node of Object.values(doc.nodes ?? {})) {
-      if (node.type === 'image' || node.type === 'pdf') {
+      if (node.type === 'image' || node.type === 'pdf' || node.type === 'file') {
         referenced.add(node.assetId)
       }
     }

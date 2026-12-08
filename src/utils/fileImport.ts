@@ -3,6 +3,9 @@ import { createId } from './ids'
 import { saveAssetBlob } from '../store/persistence'
 import { flushPendingSave, useBoardStore } from '../store/boardStore'
 import { useUIStore } from '../store/uiStore'
+import { formatFileSize } from './fileMeta'
+
+const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024 // 50 MB (entspricht Supabase-Bucket-Limit)
 
 function readImageDimensions(blob: Blob): Promise<{ width: number; height: number }> {
   return new Promise((resolve) => {
@@ -30,25 +33,46 @@ export async function importMediaFiles(
   const boardStore = useBoardStore.getState()
   const uiStore = useUIStore.getState()
 
-  let offsetIndex = 0
+  let mediaOffsetIndex = 0
+  let fileStackIndex = 0
   for (const file of files) {
     const isPdf =
       file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
     const isImage = file.type.startsWith('image/')
 
-    if (!isPdf && !isImage) {
+    const fileName =
+      file.name ||
+      (isPdf
+        ? 'Dokument.pdf'
+        : isImage
+          ? `Bild-${new Date().toLocaleTimeString('de-DE')}.png`
+          : `Datei-${new Date().toLocaleTimeString('de-DE')}`)
+
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      uiStore.showToast(
+        `„${fileName}“ ist zu groß (${formatFileSize(file.size)} – maximal 50 MB pro Datei).`,
+        'error',
+      )
       continue
     }
 
-    const targetPos: Point = {
-      x: worldPosition.x + offsetIndex * 34,
-      y: worldPosition.y + offsetIndex * 34,
+    const targetPos: Point =
+      isImage || isPdf
+        ? {
+            x: worldPosition.x + mediaOffsetIndex * 34,
+            y: worldPosition.y + mediaOffsetIndex * 34,
+          }
+        : {
+            x: worldPosition.x,
+            y: worldPosition.y + fileStackIndex * 98,
+          }
+    if (isImage || isPdf) {
+      mediaOffsetIndex += 1
+    } else {
+      fileStackIndex += 1
     }
-    offsetIndex += 1
 
     const assetId = createId('asset')
-    const fileName =
-      file.name || (isPdf ? 'Dokument.pdf' : `Bild-${new Date().toLocaleTimeString('de-DE')}.png`)
 
     try {
       if (isImage) {
@@ -86,6 +110,18 @@ export async function importMediaFiles(
         }
         const nodeId = boardStore.addPdfNode(targetPos, meta, pageCount)
         createdIds.push(nodeId)
+      } else {
+        const uploadRes = await saveAssetBlob(assetId, file, fileName)
+        if (uploadRes.cloudError) cloudUploadError = uploadRes.cloudError
+        const meta: BoardAssetMeta = {
+          id: assetId,
+          name: fileName,
+          mimeType: file.type || 'application/octet-stream',
+          size: file.size,
+          createdAt: Date.now(),
+        }
+        const nodeId = boardStore.addFileNode(targetPos, meta)
+        createdIds.push(nodeId)
       }
     } catch (err) {
       uiStore.showToast(
@@ -115,8 +151,8 @@ export async function importMediaFiles(
     } else {
       uiStore.showToast(
         createdIds.length === 1
-          ? 'Datei auf dem Board eingefügt'
-          : `${createdIds.length} Dateien auf dem Board eingefügt`,
+          ? 'Datei auf dem Board abgelegt'
+          : `${createdIds.length} Dateien auf dem Board abgelegt`,
         'success',
       )
     }

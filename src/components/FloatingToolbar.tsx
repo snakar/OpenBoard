@@ -3,9 +3,9 @@ import {
   ArrowUpRight,
   GitBranch,
   Hand,
-  ImagePlus,
   LayoutTemplate,
   MousePointer2,
+  Paperclip,
   StickyNote,
 } from 'lucide-react'
 import type { ToolType } from '../types/board'
@@ -77,11 +77,11 @@ export function FloatingToolbar({ getViewportCenterWorld }: FloatingToolbarProps
         <button
           id="tool-upload-media"
           type="button"
-          title="Bild oder PDF hochladen (U)"
+          title="Datei, Bild oder PDF ablegen (U)"
           onClick={() => fileInputRef.current?.click()}
           className="ob-btn relative h-10 w-10 rounded-xl"
         >
-          <ImagePlus className="h-[18px] w-[18px]" />
+          <Paperclip className="h-[18px] w-[18px]" />
           <span className="pointer-events-none absolute bottom-0.5 right-1 text-[9px] font-medium opacity-55">
             U
           </span>
@@ -103,7 +103,6 @@ export function FloatingToolbar({ getViewportCenterWorld }: FloatingToolbarProps
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*,application/pdf,.pdf"
           multiple
           className="hidden"
           onChange={(e) => void handleFilePicked(e)}

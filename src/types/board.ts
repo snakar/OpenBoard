@@ -23,7 +23,7 @@ export type CardColor =
   | 'lavender'
   | 'slate'
 
-export type NodeType = 'card' | 'mindmap' | 'image' | 'pdf'
+export type NodeType = 'card' | 'mindmap' | 'image' | 'pdf' | 'file'
 
 export interface BaseNode {
   id: NodeId
@@ -81,7 +81,15 @@ export interface PdfNode extends BaseNode {
   currentPage: number
 }
 
-export type BoardNode = CardNode | MindmapNode | ImageNode | PdfNode
+export interface FileNode extends BaseNode {
+  type: 'file'
+  assetId: AssetId
+  fileName: string
+  mimeType: string
+  size: number
+}
+
+export type BoardNode = CardNode | MindmapNode | ImageNode | PdfNode | FileNode
 
 export type EdgeStyle = 'bezier' | 'straight'
 

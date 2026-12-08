@@ -711,15 +711,13 @@ export default function App() {
       const files: File[] = []
       if (e.clipboardData?.files && e.clipboardData.files.length > 0) {
         for (const f of Array.from(e.clipboardData.files)) {
-          if (f.type.startsWith('image/') || f.type === 'application/pdf') {
-            files.push(f)
-          }
+          files.push(f)
         }
       } else if (e.clipboardData?.items) {
         for (const item of Array.from(e.clipboardData.items)) {
           if (item.kind === 'file') {
             const f = item.getAsFile()
-            if (f && (f.type.startsWith('image/') || f.type === 'application/pdf')) {
+            if (f) {
               files.push(f)
             }
           }

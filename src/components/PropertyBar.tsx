@@ -8,6 +8,7 @@ import {
   BookmarkPlus,
   BookOpen,
   Copy,
+  Download,
   GitBranchPlus,
   Group,
   Lock,
@@ -28,6 +29,7 @@ import { CARD_COLORS } from '../utils/colors'
 import { useBoardStore } from '../store/boardStore'
 import { useUIStore } from '../store/uiStore'
 import { getMindmapChildren } from '../mindmap/layout'
+import { downloadAssetFile, formatFileSize, getFilePresentation } from '../utils/fileMeta'
 
 export function PropertyBar() {
   const doc = useBoardStore((s) => s.document)
@@ -459,6 +461,29 @@ export function PropertyBar() {
           >
             <Maximize2 className="h-3.5 w-3.5" />
             Lesemodus
+          </button>
+          <div className="mx-0.5 h-4 w-px bg-(--ob-border)" />
+        </>
+      )}
+
+      {/* File-specific controls (1-click download + type/size info) */}
+      {singleNode?.type === 'file' && (
+        <>
+          <span className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-(--ob-surface-subtle) px-2.5 text-[11px] font-medium text-(--ob-text-secondary)">
+            <span className="font-mono font-semibold text-(--ob-text)">
+              {getFilePresentation(singleNode.fileName, singleNode.mimeType).extLabel}
+            </span>
+            <span>·</span>
+            <span className="tabular-nums">{formatFileSize(singleNode.size)}</span>
+          </span>
+          <button
+            type="button"
+            className="ob-btn ob-btn-primary h-7 px-2.5 text-xs"
+            title={`„${singleNode.fileName}“ herunterladen`}
+            onClick={() => void downloadAssetFile(singleNode.assetId, singleNode.fileName)}
+          >
+            <Download className="h-3.5 w-3.5" />
+            Herunterladen
           </button>
           <div className="mx-0.5 h-4 w-px bg-(--ob-border)" />
         </>

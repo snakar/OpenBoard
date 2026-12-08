@@ -17,6 +17,7 @@ import { NodeFrame, type NodeRemotePeerBadge, type ResizeHandle } from './NodeFr
 import { MiniMap } from './MiniMap'
 import { RemoteCursors } from './RemoteCursors'
 import { importMediaFiles } from '../utils/fileImport'
+import { downloadAssetFile } from '../utils/fileMeta'
 import { updateLocalPresence, useRealtimeStore } from '../services/realtimeService'
 
 interface InfiniteCanvasProps {
@@ -519,6 +520,10 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
         })
         return
       }
+      if (node.type === 'file') {
+        void downloadAssetFile(node.assetId, node.fileName)
+        return
+      }
       if (readOnlyMode) return
       if (node.type === 'card') {
         selectNodes([node.id])
@@ -557,8 +562,22 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
           ? node.naturalWidth / node.naturalHeight
           : orig.width / Math.max(1, orig.height)
 
-      const minW = node.type === 'mindmap' ? 120 : node.type === 'pdf' ? 240 : 140
-      const minH = node.type === 'mindmap' ? 38 : node.type === 'pdf' ? 260 : 80
+      const minW =
+        node.type === 'mindmap'
+          ? 120
+          : node.type === 'pdf'
+            ? 240
+            : node.type === 'file'
+              ? 200
+              : 140
+      const minH =
+        node.type === 'mindmap'
+          ? 38
+          : node.type === 'pdf'
+            ? 260
+            : node.type === 'file'
+              ? 72
+              : 80
 
       let latest: BoardNode | null = null
 
@@ -670,6 +689,10 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
           title: node.title,
           initialPage: node.currentPage || 1,
         })
+        return
+      }
+      if (node.type === 'file') {
+        void downloadAssetFile(node.assetId, node.fileName)
         return
       }
       if (readOnlyMode) return
@@ -994,8 +1017,22 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
           ? node.naturalWidth / node.naturalHeight
           : orig.width / Math.max(1, orig.height)
 
-      const minW = node.type === 'mindmap' ? 120 : node.type === 'pdf' ? 240 : 140
-      const minH = node.type === 'mindmap' ? 38 : node.type === 'pdf' ? 260 : 80
+      const minW =
+        node.type === 'mindmap'
+          ? 120
+          : node.type === 'pdf'
+            ? 240
+            : node.type === 'file'
+              ? 200
+              : 140
+      const minH =
+        node.type === 'mindmap'
+          ? 38
+          : node.type === 'pdf'
+            ? 260
+            : node.type === 'file'
+              ? 72
+              : 80
 
       let latest: BoardNode | null = null
 
@@ -1245,7 +1282,7 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
             </p>
             <p className="mt-1 text-xs text-(--ob-text-muted)">
               Erstelle eine Karte oder Mindmap über die Toolbar links, öffne eine Vorlage oder
-              ziehe Bilder &amp; PDFs direkt hierher.
+              ziehe Dateien, Bilder &amp; PDFs direkt hierher.
             </p>
           </div>
         </div>
@@ -1256,9 +1293,9 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
         <div className="pointer-events-none absolute inset-4 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed border-(--ob-accent) bg-(--ob-accent-soft) backdrop-blur-xs">
           <div className="ob-panel flex flex-col items-center gap-2 rounded-2xl px-8 py-6">
             <UploadCloud className="h-9 w-9 text-(--ob-accent)" />
-            <p className="text-sm font-semibold">Bilder oder PDFs hier ablegen</p>
+            <p className="text-sm font-semibold">Dateien, Bilder oder PDFs hier ablegen</p>
             <p className="text-xs text-(--ob-text-muted)">
-              Werden lokal im Browser (IndexedDB) gespeichert
+              Bilder &amp; PDFs mit Vorschau · andere Dateien direkt zum Herunterladen
             </p>
           </div>
         </div>

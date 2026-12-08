@@ -13,6 +13,7 @@ import type {
   CardNode,
   DocumentPatch,
   EdgeId,
+  FileNode,
   GroupId,
   HistoryEntry,
   ImageNode,
@@ -390,6 +391,7 @@ interface BoardStoreState {
     naturalHeight: number,
   ) => NodeId
   addPdfNode: (pos: Point, asset: BoardAssetMeta, pageCount: number) => NodeId
+  addFileNode: (pos: Point, asset: BoardAssetMeta) => NodeId
 
   // Updates & Deletions
   updateNode: (id: NodeId, updater: (node: BoardNode) => BoardNode, label?: string) => void
@@ -1474,6 +1476,40 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
           nodes: { [id]: pdfNode },
         },
         'PDF einfügen',
+      )
+      return id
+    },
+
+    addFileNode: (pos, asset) => {
+      const doc = get().document
+      const now = Date.now()
+      const id = createId('file')
+      const width = 286
+      const height = 84
+
+      const fileNode: FileNode = {
+        id,
+        type: 'file',
+        assetId: asset.id,
+        fileName: asset.name || 'Datei',
+        mimeType: asset.mimeType || 'application/octet-stream',
+        size: asset.size || 0,
+        x: Math.round(pos.x - width / 2),
+        y: Math.round(pos.y - height / 2),
+        width,
+        height,
+        zIndex: getMaxZIndex(doc.nodes) + 1,
+        groupId: null,
+        createdAt: now,
+        updatedAt: now,
+      }
+
+      get().commitPatch(
+        {
+          assets: { [asset.id]: asset },
+          nodes: { [id]: fileNode },
+        },
+        'Datei ablegen',
       )
       return id
     },

@@ -180,7 +180,7 @@ function collectDocAssetIds(doc: BoardDocument | undefined): Set<AssetId> {
     ids.add(id)
   }
   for (const node of Object.values(doc.nodes ?? {})) {
-    if (node.type === 'image' || node.type === 'pdf') {
+    if (node.type === 'image' || node.type === 'pdf' || node.type === 'file') {
       ids.add(node.assetId)
     }
   }
@@ -484,7 +484,7 @@ export async function exportBoardToBundle(doc: BoardDocument): Promise<BoardExpo
 
   const referencedIds = new Set<AssetId>(Object.keys(doc.assets))
   for (const node of Object.values(doc.nodes)) {
-    if (node.type === 'image' || node.type === 'pdf') {
+    if (node.type === 'image' || node.type === 'pdf' || node.type === 'file') {
       referencedIds.add(node.assetId)
     }
   }
@@ -541,7 +541,10 @@ export async function importBoardFromBundle(raw: unknown): Promise<BoardDocument
 
   const newNodes: BoardDocument['nodes'] = {}
   for (const [nodeId, node] of Object.entries(doc.nodes)) {
-    if ((node.type === 'image' || node.type === 'pdf') && assetIdMap.has(node.assetId)) {
+    if (
+      (node.type === 'image' || node.type === 'pdf' || node.type === 'file') &&
+      assetIdMap.has(node.assetId)
+    ) {
       newNodes[nodeId] = {
         ...node,
         assetId: assetIdMap.get(node.assetId)!,
