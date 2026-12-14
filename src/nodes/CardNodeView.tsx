@@ -68,6 +68,7 @@ export const CardNodeView = memo(function CardNodeView({
   const [draftTitle, setDraftTitle] = useState(node.title)
   const [draftContent, setDraftContent] = useState(node.content)
   const draftRef = useRef({ title: node.title, content: node.content })
+  const discardingRef = useRef(false)
   const wasEditingRef = useRef(isEditing)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -91,11 +92,16 @@ export const CardNodeView = memo(function CardNodeView({
   }, [node.id, node.title, node.content, node.width, node.height, updateNode])
 
   // Auto-save when clicking outside the card (isEditing flips true -> false)
-  // and sync draft when entering edit mode (false -> true)
+  // unless discarded via Escape, and sync draft when entering edit mode
   useEffect(() => {
     if (wasEditingRef.current && !isEditing) {
-      saveDraftIfChanged()
+      if (discardingRef.current) {
+        discardingRef.current = false
+      } else {
+        saveDraftIfChanged()
+      }
     } else if (!wasEditingRef.current && isEditing) {
+      discardingRef.current = false
       draftRef.current = { title: node.title, content: node.content }
       setDraftTitle(node.title)
       setDraftContent(node.content)
@@ -137,9 +143,19 @@ export const CardNodeView = memo(function CardNodeView({
   )
 
   const commitDraft = useCallback(() => {
+    discardingRef.current = false
     saveDraftIfChanged()
     setEditingNodeId(null)
   }, [saveDraftIfChanged, setEditingNodeId])
+
+  const cancelDraft = useCallback(() => {
+    discardingRef.current = true
+    draftRef.current = { title: node.title, content: node.content }
+    setDraftTitle(node.title)
+    setDraftContent(node.content)
+    broadcastLiveNodeDraft(node)
+    setEditingNodeId(null)
+  }, [node, setEditingNodeId])
 
   const handleSwitchMode = (nextMode: CardEditorMode) => {
     if (nextMode === cardEditorMode) return
@@ -201,7 +217,8 @@ export const CardNodeView = memo(function CardNodeView({
                 if (e.key === 'Enter' && cardEditorMode === 'markdown') {
                   textareaRef.current?.focus()
                 } else if (e.key === 'Escape') {
-                  commitDraft()
+                  e.preventDefault()
+                  cancelDraft()
                 }
               }}
               placeholder="Kartentitel…"
@@ -294,6 +311,7 @@ export const CardNodeView = memo(function CardNodeView({
               borderColor={colors.border}
               onChangeMarkdown={handleContentChange}
               onCommit={commitDraft}
+              onCancel={cancelDraft}
             />
           </Suspense>
         ) : (
@@ -356,7 +374,10 @@ export const CardNodeView = memo(function CardNodeView({
               }}
               onKeyDown={(e) => {
                 e.stopPropagation()
-                if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'Enter')) {
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  cancelDraft()
+                } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                   e.preventDefault()
                   commitDraft()
                 }

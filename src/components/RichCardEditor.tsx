@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Highlight from '@tiptap/extension-highlight'
@@ -35,6 +35,7 @@ interface RichCardEditorProps {
   borderColor: string
   onChangeMarkdown: (markdown: string) => void
   onCommit: () => void
+  onCancel?: () => void
 }
 
 export function RichCardEditor({
@@ -42,9 +43,11 @@ export function RichCardEditor({
   borderColor,
   onChangeMarkdown,
   onCommit,
+  onCancel,
 }: RichCardEditorProps) {
   const [linkBarOpen, setLinkBarOpen] = useState(false)
   const [linkUrl, setLinkUrl] = useState('')
+  const cancelledRef = useRef(false)
 
   const editor = useEditor({
     extensions: [
@@ -69,6 +72,7 @@ export function RichCardEditor({
     content: markdownToTiptapHtml(initialMarkdown),
     autofocus: 'end',
     onUpdate: ({ editor: ed }) => {
+      if (cancelledRef.current) return
       onChangeMarkdown(tiptapHtmlToMarkdown(ed.getHTML()))
     },
     editorProps: {
@@ -76,7 +80,14 @@ export function RichCardEditor({
         class: 'ob-markdown min-h-full px-3.5 py-2.5 outline-none',
       },
       handleKeyDown: (_view, event) => {
-        if (event.key === 'Escape' || ((event.metaKey || event.ctrlKey) && event.key === 'Enter')) {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          cancelledRef.current = true
+          if (onCancel) onCancel()
+          else onCommit()
+          return true
+        }
+        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
           event.preventDefault()
           onCommit()
           return true
@@ -86,10 +97,10 @@ export function RichCardEditor({
     },
   })
 
-  // Ensure latest markdown is flushed cleanly on mount/unmount transitions
+  // Ensure latest markdown is flushed cleanly on mount/unmount transitions (unless cancelled via Escape)
   useEffect(() => {
     return () => {
-      if (editor && !editor.isDestroyed) {
+      if (!cancelledRef.current && editor && !editor.isDestroyed) {
         onChangeMarkdown(tiptapHtmlToMarkdown(editor.getHTML()))
       }
     }

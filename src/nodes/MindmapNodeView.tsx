@@ -150,22 +150,25 @@ export const MindmapNodeView = memo(function MindmapNodeView({
   const draftRef = useRef({ text: node.text, notes: node.notes ?? '' })
   const wasNotesEditingRef = useRef(false)
   const wasCompactEditingRef = useRef(false)
+  const discardingRef = useRef(false)
   const titleInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const saveNotesDraftIfNeeded = useCallback(() => {
+    const latest = useBoardStore.getState().document.nodes[node.id]
+    const base = latest?.type === 'mindmap' ? latest : node
     const cleanedTitle = draftRef.current.text.trim() || (isRoot ? 'Zentrales Thema' : 'Knoten')
     const cleanedNotes = draftRef.current.notes.trim()
-    const prevNotes = (node.notes ?? '').trim()
-    const compactDims = estimateCompactMindmapSize(cleanedTitle, node.width, isRoot)
+    const prevNotes = (base.notes ?? '').trim()
+    const compactDims = estimateCompactMindmapSize(cleanedTitle, base.width, isRoot)
 
     if (!cleanedNotes) {
       if (
-        cleanedTitle !== node.text ||
+        cleanedTitle !== base.text ||
         prevNotes !== '' ||
-        node.height !== compactDims.height ||
-        node.width !== compactDims.width
+        base.height !== compactDims.height ||
+        base.width !== compactDims.width
       ) {
         updateNode(
           node.id,
@@ -185,18 +188,18 @@ export const MindmapNodeView = memo(function MindmapNodeView({
       return
     }
 
-    const nextWidth = Math.max(node.width, Math.min(420, Math.max(320, compactDims.width)))
+    const nextWidth = Math.max(base.width, Math.min(420, Math.max(320, compactDims.width)))
     const estimatedHeight = estimateNotesViewHeight(cleanedTitle, cleanedNotes, nextWidth, isRoot)
     const nextHeight =
-      node.height > MIN_NOTES_EDIT_HEIGHT
-        ? Math.max(node.height, estimatedHeight)
+      base.height > MIN_NOTES_EDIT_HEIGHT
+        ? Math.max(base.height, estimatedHeight)
         : estimatedHeight
 
     if (
-      cleanedTitle !== node.text ||
+      cleanedTitle !== base.text ||
       cleanedNotes !== prevNotes ||
-      nextWidth !== node.width ||
-      nextHeight !== node.height
+      nextWidth !== base.width ||
+      nextHeight !== base.height
     ) {
       updateNode(
         node.id,
@@ -213,14 +216,50 @@ export const MindmapNodeView = memo(function MindmapNodeView({
         'Mindmap-Notiz bearbeiten',
       )
     }
-  }, [isRoot, node.height, node.id, node.notes, node.text, node.width, updateNode])
+  }, [isRoot, node, updateNode])
+
+  const commitCompactTitle = useCallback(() => {
+    const latest = useBoardStore.getState().document.nodes[node.id]
+    const base = latest?.type === 'mindmap' ? latest : node
+    const cleaned = draftRef.current.text.trim() || (isRoot ? 'Zentrales Thema' : 'Knoten')
+    const dims = estimateCompactMindmapSize(cleaned, base.width, isRoot)
+    if (cleaned !== base.text || dims.width !== base.width || dims.height !== base.height) {
+      updateNode(
+        node.id,
+        (curr) =>
+          curr.type === 'mindmap'
+            ? {
+                ...curr,
+                text: cleaned,
+                width: Math.max(curr.width, dims.width),
+                height: dims.height,
+              }
+            : curr,
+        'Mindmap-Knoten bearbeiten',
+      )
+    }
+  }, [isRoot, node, updateNode])
+
+  const cancelEditing = useCallback(() => {
+    discardingRef.current = true
+    draftRef.current = { text: node.text, notes: node.notes ?? '' }
+    setDraftTitle(node.text)
+    setDraftNotes(node.notes ?? '')
+    broadcastLiveNodeDraft(node)
+    setEditingNodeId(null)
+  }, [node, setEditingNodeId])
 
   // Auto-save rich notes when clicking outside (isNotesEditing flips true -> false)
-  // and sync draft when entering edit mode
+  // unless Escape explicitly discarded the draft; sync draft when entering edit mode
   useEffect(() => {
     if (wasNotesEditingRef.current && !isNotesEditing) {
-      saveNotesDraftIfNeeded()
+      if (discardingRef.current) {
+        discardingRef.current = false
+      } else {
+        saveNotesDraftIfNeeded()
+      }
     } else if (!wasNotesEditingRef.current && isNotesEditing) {
+      discardingRef.current = false
       draftRef.current = { text: node.text, notes: node.notes ?? '' }
       setDraftTitle(node.text)
       setDraftNotes(node.notes ?? '')
@@ -228,9 +267,16 @@ export const MindmapNodeView = memo(function MindmapNodeView({
     wasNotesEditingRef.current = isNotesEditing
   }, [isNotesEditing, node.notes, node.text, saveNotesDraftIfNeeded])
 
-  // Sync compact single-line title draft only on false -> true transition so remote updates never steal focus
+  // Sync compact single-line title draft on false -> true, and auto-commit on true -> false (unless discarded via Escape)
   useEffect(() => {
-    if (!wasCompactEditingRef.current && isCompactEditing) {
+    if (wasCompactEditingRef.current && !isCompactEditing) {
+      if (discardingRef.current) {
+        discardingRef.current = false
+      } else if (useUIStore.getState().mindmapNotesEditingNodeId !== node.id) {
+        commitCompactTitle()
+      }
+    } else if (!wasCompactEditingRef.current && isCompactEditing) {
+      discardingRef.current = false
       draftRef.current = { text: node.text, notes: node.notes ?? '' }
       setDraftTitle(node.text)
       if (titleInputRef.current) {
@@ -239,7 +285,7 @@ export const MindmapNodeView = memo(function MindmapNodeView({
       }
     }
     wasCompactEditingRef.current = isCompactEditing
-  }, [isCompactEditing, node.notes, node.text])
+  }, [commitCompactTitle, isCompactEditing, node.id, node.notes, node.text])
 
   useEffect(() => {
     if (isNotesEditing && cardEditorMode === 'markdown' && textareaRef.current) {
@@ -308,26 +354,6 @@ export const MindmapNodeView = memo(function MindmapNodeView({
     setMindmapNotesEditingNodeId(node.id)
   }
 
-  const commitCompactTitle = () => {
-    const cleaned = draftRef.current.text.trim() || (isRoot ? 'Zentrales Thema' : 'Knoten')
-    const dims = estimateCompactMindmapSize(cleaned, node.width, isRoot)
-    if (cleaned !== node.text || dims.width !== node.width || dims.height !== node.height) {
-      updateNode(
-        node.id,
-        (curr) =>
-          curr.type === 'mindmap'
-            ? {
-                ...curr,
-                text: cleaned,
-                width: Math.max(curr.width, dims.width),
-                height: dims.height,
-              }
-            : curr,
-        'Mindmap-Knoten bearbeiten',
-      )
-    }
-  }
-
   const commitNotesDraft = useCallback(() => {
     saveNotesDraftIfNeeded()
     setEditingNodeId(null)
@@ -368,8 +394,7 @@ export const MindmapNodeView = memo(function MindmapNodeView({
       }
     } else if (e.key === 'Escape') {
       e.preventDefault()
-      commitCompactTitle()
-      setEditingNodeId(null)
+      cancelEditing()
     }
   }
 
@@ -497,7 +522,31 @@ export const MindmapNodeView = memo(function MindmapNodeView({
                     e.stopPropagation()
                     if (e.key === 'Escape') {
                       e.preventDefault()
-                      commitNotesDraft()
+                      cancelEditing()
+                    } else if (e.key === 'Tab') {
+                      e.preventDefault()
+                      saveNotesDraftIfNeeded()
+                      const childId = addMindmapChild(node.id)
+                      if (childId) {
+                        selectNodes([childId])
+                        setEditingNodeId(childId)
+                      }
+                    } else if (e.key === 'Enter' && e.shiftKey) {
+                      e.preventDefault()
+                      saveNotesDraftIfNeeded()
+                      const siblingId = addMindmapSibling(node.id, 'above')
+                      if (siblingId) {
+                        selectNodes([siblingId])
+                        setEditingNodeId(siblingId)
+                      }
+                    } else if (e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                      e.preventDefault()
+                      saveNotesDraftIfNeeded()
+                      const siblingId = addMindmapSibling(node.id, 'below')
+                      if (siblingId) {
+                        selectNodes([siblingId])
+                        setEditingNodeId(siblingId)
+                      }
                     }
                   }}
                   placeholder="Knoten-Überschrift"
@@ -554,7 +603,7 @@ export const MindmapNodeView = memo(function MindmapNodeView({
 
                 <button
                   type="button"
-                  title="Fertig (Esc / Strg+Enter)"
+                  title="Übernehmen (Strg+Enter · Esc zum Verwerfen)"
                   onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation()
@@ -644,6 +693,7 @@ export const MindmapNodeView = memo(function MindmapNodeView({
                   borderColor={colors.border}
                   onChangeMarkdown={handleNotesChange}
                   onCommit={commitNotesDraft}
+                  onCancel={cancelEditing}
                 />
               </Suspense>
             ) : (
@@ -705,10 +755,10 @@ export const MindmapNodeView = memo(function MindmapNodeView({
                   }}
                   onKeyDown={(e) => {
                     e.stopPropagation()
-                    if (
-                      e.key === 'Escape' ||
-                      ((e.metaKey || e.ctrlKey) && e.key === 'Enter')
-                    ) {
+                    if (e.key === 'Escape') {
+                      e.preventDefault()
+                      cancelEditing()
+                    } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                       e.preventDefault()
                       commitNotesDraft()
                     }
@@ -822,10 +872,14 @@ export const MindmapNodeView = memo(function MindmapNodeView({
           onChange={(e) => handleTitleChange(e.target.value)}
           onMouseDown={(e) => e.stopPropagation()}
           onBlur={() => {
-            // Skip compact blur save if user just transitioned into rich notes editor via Shift+Enter
+            if (discardingRef.current) return
+            // Skip compact blur save if user just transitioned into rich notes editor via Alt+Enter
             if (useUIStore.getState().mindmapNotesEditingNodeId === node.id) return
             commitCompactTitle()
-            setEditingNodeId(null)
+            // Only close edit mode if we didn't just jump to editing a newly created child/sibling (Tab / Enter / Shift+Enter)
+            if (useUIStore.getState().editingNodeId === node.id) {
+              setEditingNodeId(null)
+            }
           }}
           onKeyDown={handleCompactKeyDown}
           className={`w-full bg-transparent text-sm font-medium outline-none ${

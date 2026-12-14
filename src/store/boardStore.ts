@@ -382,6 +382,11 @@ interface BoardStoreState {
   toggleMindmapCollapse: (nodeId: NodeId) => void
   flipMindmapBranchSide: (nodeId: NodeId) => void
   reorderMindmapSibling: (nodeId: NodeId, direction: 'up' | 'down') => void
+  moveMindmapSiblingToIndex: (
+    nodeId: NodeId,
+    targetIndex: number,
+    beforeOverrides?: Record<NodeId, BoardNode>,
+  ) => boolean
   reparentMindmapNode: (
     nodeId: NodeId,
     newParentId: NodeId,
@@ -1316,6 +1321,98 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
         { nodes: { ...orderUpdates, ...layoutUpdates } },
         direction === 'up' ? 'Knoten nach oben' : 'Knoten nach unten',
       )
+    },
+
+    moveMindmapSiblingToIndex: (nodeId, targetIndex, beforeOverrides) => {
+      const state = get()
+      const baseNodes: Record<NodeId, BoardNode> = beforeOverrides
+        ? { ...state.document.nodes, ...beforeOverrides }
+        : state.document.nodes
+
+      const node = baseNodes[nodeId]
+      if (!node || node.type !== 'mindmap' || !node.parentId) return false
+
+      const siblings = getMindmapChildren(baseNodes, node.parentId).filter(
+        (s) => s.side === node.side,
+      )
+      const currentIdx = siblings.findIndex((s) => s.id === node.id)
+      const clampedTarget = Math.max(0, Math.min(siblings.length - 1, targetIndex))
+      if (currentIdx < 0 || currentIdx === clampedTarget) return false
+
+      const reordered = [...siblings]
+      const [moved] = reordered.splice(currentIdx, 1)
+      reordered.splice(clampedTarget, 0, moved)
+
+      const now = Date.now()
+      const orderUpdates: Record<NodeId, MindmapNode> = {}
+      reordered.forEach((sib, i) => {
+        orderUpdates[sib.id] = {
+          ...sib,
+          order: i,
+          isManuallyPositioned: false,
+          updatedAt: now,
+        }
+      })
+
+      // Also clear manual positioning on moved node's descendants so the branch reflows cleanly
+      for (const descId of getMindmapDescendants(baseNodes, node.id)) {
+        const desc = baseNodes[descId]
+        if (desc && desc.type === 'mindmap' && desc.isManuallyPositioned) {
+          orderUpdates[descId] = {
+            ...desc,
+            isManuallyPositioned: false,
+            updatedAt: now,
+          }
+        }
+      }
+
+      const draftNodes: Record<NodeId, BoardNode> = {
+        ...baseNodes,
+        ...orderUpdates,
+      }
+      const layoutUpdates = computeMindmapLayoutUpdates(draftNodes, node.rootId, false)
+      const combinedAfter: Record<NodeId, BoardNode> = {
+        ...orderUpdates,
+        ...layoutUpdates,
+      }
+
+      const undoNodes: Record<NodeId, BoardNode | null> = {}
+      const redoNodes: Record<NodeId, BoardNode> = {}
+      const touchedIds = new Set<NodeId>([
+        ...Object.keys(combinedAfter),
+        ...Object.keys(beforeOverrides ?? {}),
+      ])
+      for (const id of touchedIds) {
+        const prev = baseNodes[id]
+        const next = combinedAfter[id] ?? baseNodes[id]
+        if (prev && next) {
+          undoNodes[id] = prev
+          redoNodes[id] = next
+        }
+      }
+
+      const nextDoc: BoardDocument = {
+        ...state.document,
+        meta: { ...state.document.meta, updatedAt: now },
+        nodes: { ...baseNodes, ...redoNodes },
+      }
+
+      set({
+        document: nextDoc,
+        past: [
+          ...state.past.slice(-(MAX_HISTORY - 1)),
+          {
+            label: 'Reihenfolge ändern',
+            undo: { nodes: undoNodes },
+            redo: { nodes: redoNodes },
+            timestamp: now,
+          },
+        ],
+        future: [],
+      })
+      broadcastDocumentPatch({ nodes: redoNodes })
+      triggerSave(nextDoc)
+      return true
     },
 
     reparentMindmapNode: (nodeId, newParentId, preferredSide, beforeOverrides) => {

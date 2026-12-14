@@ -20,7 +20,11 @@ import {
   screenToWorld,
   snapValue,
 } from './geometry'
-import { getHiddenMindmapNodeIds, getMindmapDescendants } from '../mindmap/layout'
+import {
+  getHiddenMindmapNodeIds,
+  getMindmapChildren,
+  getMindmapDescendants,
+} from '../mindmap/layout'
 import { EdgeLayer, type DraftConnection } from './EdgeLayer'
 import { NodeFrame, type NodeRemotePeerBadge, type ResizeHandle } from './NodeFrame'
 import { MiniMap } from './MiniMap'
@@ -31,9 +35,25 @@ import { updateLocalPresence, useRealtimeStore } from '../services/realtimeServi
 
 interface MindmapDragFeedback {
   draggedId: NodeId
+  mode: 'reparent' | 'reorder' | 'detach'
   targetId: NodeId | null
   targetSide: MindmapSide
-  willDetach: boolean
+  reorderIndex?: number
+  reorderLine?: { x: number; y: number; width: number }
+}
+
+function isSameMindmapDragFeedback(
+  a: MindmapDragFeedback | null,
+  b: MindmapDragFeedback | null,
+): boolean {
+  return (
+    a?.draggedId === b?.draggedId &&
+    a?.mode === b?.mode &&
+    a?.targetId === b?.targetId &&
+    a?.targetSide === b?.targetSide &&
+    a?.reorderIndex === b?.reorderIndex &&
+    a?.reorderLine?.y === b?.reorderLine?.y
+  )
 }
 
 function pointToRectDistance(px: number, py: number, rect: Rect): number {
@@ -45,15 +65,13 @@ function pointToRectDistance(px: number, py: number, rect: Rect): number {
 function computeMindmapDragFeedback(
   draggedOrig: MindmapNode,
   movedRect: Rect,
+  pointerWorld: Point,
   excludedIds: Set<NodeId>,
   allNodes: Record<NodeId, BoardNode>,
   hiddenIds: Set<NodeId>,
   altKey: boolean,
 ): MindmapDragFeedback | null {
-  const movedCx = movedRect.x + movedRect.width / 2
-  const movedCy = movedRect.y + movedRect.height / 2
-
-  const HIT_MARGIN = 18
+  // 1. Reparenting: require pointerWorld inside a tighter inset core rect of the target node
   let bestTarget: MindmapNode | null = null
   let bestDist = Infinity
 
@@ -65,16 +83,22 @@ function computeMindmapDragFeedback(
     ) {
       continue
     }
-    const expanded: Rect = {
-      x: candidate.x - HIT_MARGIN,
-      y: candidate.y - HIT_MARGIN,
-      width: candidate.width + HIT_MARGIN * 2,
-      height: candidate.height + HIT_MARGIN * 2,
-    }
-    if (rectsIntersect(movedRect, expanded)) {
+    const insetX = Math.min(10, candidate.width * 0.08)
+    const insetY = Math.min(10, candidate.height * 0.22)
+    const coreLeft = candidate.x + insetX
+    const coreRight = candidate.x + candidate.width - insetX
+    const coreTop = candidate.y + insetY
+    const coreBottom = candidate.y + candidate.height - insetY
+
+    if (
+      pointerWorld.x >= coreLeft &&
+      pointerWorld.x <= coreRight &&
+      pointerWorld.y >= coreTop &&
+      pointerWorld.y <= coreBottom
+    ) {
       const candCx = candidate.x + candidate.width / 2
       const candCy = candidate.y + candidate.height / 2
-      const dist = Math.hypot(movedCx - candCx, movedCy - candCy)
+      const dist = Math.hypot(pointerWorld.x - candCx, pointerWorld.y - candCy)
       if (dist < bestDist) {
         bestDist = dist
         bestTarget = candidate
@@ -86,7 +110,7 @@ function computeMindmapDragFeedback(
     const targetCx = bestTarget.x + bestTarget.width / 2
     const targetSide: MindmapSide =
       bestTarget.parentId === null
-        ? movedCx < targetCx
+        ? pointerWorld.x < targetCx
           ? 'left'
           : 'right'
         : bestTarget.side
@@ -95,28 +119,97 @@ function computeMindmapDragFeedback(
     }
     return {
       draggedId: draggedOrig.id,
+      mode: 'reparent',
       targetId: bestTarget.id,
       targetSide,
-      willDetach: false,
     }
   }
 
+  // 2. Sibling drag-to-reorder within the same parent & side column
   if (draggedOrig.parentId !== null && !altKey) {
-    const parent = allNodes[draggedOrig.parentId]
+    const siblings = getMindmapChildren(allNodes, draggedOrig.parentId).filter(
+      (s) => s.side === draggedOrig.side && !hiddenIds.has(s.id),
+    )
+    if (siblings.length >= 2) {
+      let minX = Infinity
+      let maxX = -Infinity
+      let minY = Infinity
+      let maxY = -Infinity
+      for (const s of siblings) {
+        minX = Math.min(minX, s.x)
+        maxX = Math.max(maxX, s.x + s.width)
+        minY = Math.min(minY, s.y)
+        maxY = Math.max(maxY, s.y + s.height)
+      }
+
+      const inSiblingBand =
+        pointerWorld.x >= minX - 80 &&
+        pointerWorld.x <= maxX + 80 &&
+        pointerWorld.y >= minY - 60 &&
+        pointerWorld.y <= maxY + 60
+
+      if (inSiblingBand) {
+        const currentIdx = siblings.findIndex((s) => s.id === draggedOrig.id)
+        const others = siblings.filter((s) => s.id !== draggedOrig.id)
+        let targetIndex = 0
+        for (const s of others) {
+          if (s.y + s.height / 2 < pointerWorld.y) {
+            targetIndex += 1
+          }
+        }
+        if (targetIndex !== currentIdx) {
+          let lineY: number
+          if (targetIndex === 0) {
+            lineY = others[0].y - 9
+          } else if (targetIndex >= others.length) {
+            const last = others[others.length - 1]
+            lineY = last.y + last.height + 9
+          } else {
+            const prev = others[targetIndex - 1]
+            const next = others[targetIndex]
+            lineY = (prev.y + prev.height + next.y) / 2
+          }
+          return {
+            draggedId: draggedOrig.id,
+            mode: 'reorder',
+            targetId: null,
+            targetSide: draggedOrig.side,
+            reorderIndex: targetIndex,
+            reorderLine: {
+              x: minX,
+              y: Math.round(lineY),
+              width: Math.max(168, maxX - minX),
+            },
+          }
+        }
+        // Stay neutral while hovering at the current slot inside the sibling column
+        return null
+      }
+    }
+
+    // 3. Detach to new root: only when dragged clearly outside the entire remaining tree
+    const remainingTreeNodes = Object.values(allNodes).filter(
+      (n) =>
+        n.type === 'mindmap' &&
+        n.rootId === draggedOrig.rootId &&
+        !excludedIds.has(n.id) &&
+        !hiddenIds.has(n.id),
+    )
+    const treeBox = getNodesBoundingBox(remainingTreeNodes)
     const distFromStart = Math.hypot(
       movedRect.x - draggedOrig.x,
       movedRect.y - draggedOrig.y,
     )
-    const distFromParent = parent
-      ? pointToRectDistance(movedCx, movedCy, parent)
+    const distFromTree = treeBox
+      ? pointToRectDistance(pointerWorld.x, pointerWorld.y, treeBox)
       : Infinity
 
-    if (distFromStart > 120 && distFromParent > 170) {
+    if (distFromTree > 150 && distFromStart > 160) {
       return {
         draggedId: draggedOrig.id,
+        mode: 'detach',
         targetId: null,
         targetSide: 'right',
-        willDetach: true,
       }
     }
   }
@@ -136,6 +229,7 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
   const previewNodeUpdates = useBoardStore((s) => s.previewNodeUpdates)
   const commitNodeTransaction = useBoardStore((s) => s.commitNodeTransaction)
   const reparentMindmapNode = useBoardStore((s) => s.reparentMindmapNode)
+  const moveMindmapSiblingToIndex = useBoardStore((s) => s.moveMindmapSiblingToIndex)
   const detachMindmapToRoot = useBoardStore((s) => s.detachMindmapToRoot)
 
   const viewport = useUIStore((s) => s.viewport)
@@ -554,13 +648,7 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
       let didMove = false
 
       const setFeedback = (next: MindmapDragFeedback | null) => {
-        const prev = mindmapDragFeedbackRef.current
-        if (
-          prev?.draggedId === next?.draggedId &&
-          prev?.targetId === next?.targetId &&
-          prev?.targetSide === next?.targetSide &&
-          prev?.willDetach === next?.willDetach
-        ) {
+        if (isSameMindmapDragFeedback(mindmapDragFeedbackRef.current, next)) {
           return
         }
         mindmapDragFeedbackRef.current = next
@@ -613,9 +701,17 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
         if (isSingleMindmapDrag && anchorBefore?.type === 'mindmap') {
           const movedAnchor = updates[node.id]
           if (movedAnchor) {
+            const containerRect = canvasContainerRef.current?.getBoundingClientRect()
+            const pointerWorld: Point = containerRect
+              ? screenToWorld(ev.clientX, ev.clientY, ui.viewport, containerRect)
+              : {
+                  x: movedAnchor.x + movedAnchor.width / 2,
+                  y: movedAnchor.y + movedAnchor.height / 2,
+                }
             const fb = computeMindmapDragFeedback(
               anchorBefore,
               movedAnchor,
+              pointerWorld,
               idsToMove,
               currentNodes,
               hiddenForDrop,
@@ -633,7 +729,11 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
         setFeedback(null)
 
         if (didMove && latestUpdates) {
-          if (isSingleMindmapDrag && activeFeedback?.targetId) {
+          if (
+            isSingleMindmapDrag &&
+            activeFeedback?.mode === 'reparent' &&
+            activeFeedback.targetId
+          ) {
             const ok = reparentMindmapNode(
               node.id,
               activeFeedback.targetId,
@@ -645,7 +745,22 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
               return
             }
           }
-          if (isSingleMindmapDrag && activeFeedback?.willDetach) {
+          if (
+            isSingleMindmapDrag &&
+            activeFeedback?.mode === 'reorder' &&
+            activeFeedback.reorderIndex !== undefined
+          ) {
+            const ok = moveMindmapSiblingToIndex(
+              node.id,
+              activeFeedback.reorderIndex,
+              beforeSnapshot,
+            )
+            if (ok) {
+              showToast('Reihenfolge geändert', 'success')
+              return
+            }
+          }
+          if (isSingleMindmapDrag && activeFeedback?.mode === 'detach') {
             const movedAnchor = latestUpdates[node.id]
             const ok = detachMindmapToRoot(
               node.id,
@@ -666,10 +781,12 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
     },
     [
       activeTool,
+      canvasContainerRef,
       commitNodeTransaction,
       detachMindmapToRoot,
       editingNodeId,
       handleStartConnect,
+      moveMindmapSiblingToIndex,
       previewNodeUpdates,
       readOnlyMode,
       reparentMindmapNode,
@@ -1093,13 +1210,7 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
       let didMove = false
 
       const setFeedback = (next: MindmapDragFeedback | null) => {
-        const prev = mindmapDragFeedbackRef.current
-        if (
-          prev?.draggedId === next?.draggedId &&
-          prev?.targetId === next?.targetId &&
-          prev?.targetSide === next?.targetSide &&
-          prev?.willDetach === next?.willDetach
-        ) {
+        if (isSameMindmapDragFeedback(mindmapDragFeedbackRef.current, next)) {
           return
         }
         mindmapDragFeedbackRef.current = next
@@ -1173,9 +1284,17 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
         if (isSingleMindmapDrag && anchorBefore?.type === 'mindmap') {
           const movedAnchor = updates[node.id]
           if (movedAnchor) {
+            const containerRect = canvasContainerRef.current?.getBoundingClientRect()
+            const pointerWorld: Point = containerRect
+              ? screenToWorld(activeTouch.clientX, activeTouch.clientY, ui.viewport, containerRect)
+              : {
+                  x: movedAnchor.x + movedAnchor.width / 2,
+                  y: movedAnchor.y + movedAnchor.height / 2,
+                }
             const fb = computeMindmapDragFeedback(
               anchorBefore,
               movedAnchor,
+              pointerWorld,
               idsToMove,
               currentNodes,
               hiddenForDrop,
@@ -1192,7 +1311,11 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
         setFeedback(null)
 
         if (didMove && latestUpdates) {
-          if (isSingleMindmapDrag && activeFeedback?.targetId) {
+          if (
+            isSingleMindmapDrag &&
+            activeFeedback?.mode === 'reparent' &&
+            activeFeedback.targetId
+          ) {
             const ok = reparentMindmapNode(
               node.id,
               activeFeedback.targetId,
@@ -1204,7 +1327,22 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
               return
             }
           }
-          if (isSingleMindmapDrag && activeFeedback?.willDetach) {
+          if (
+            isSingleMindmapDrag &&
+            activeFeedback?.mode === 'reorder' &&
+            activeFeedback.reorderIndex !== undefined
+          ) {
+            const ok = moveMindmapSiblingToIndex(
+              node.id,
+              activeFeedback.reorderIndex,
+              beforeSnapshot,
+            )
+            if (ok) {
+              showToast('Reihenfolge geändert', 'success')
+              return
+            }
+          }
+          if (isSingleMindmapDrag && activeFeedback?.mode === 'detach') {
             const movedAnchor = latestUpdates[node.id]
             const ok = detachMindmapToRoot(
               node.id,
@@ -1226,9 +1364,11 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
     },
     [
       activeTool,
+      canvasContainerRef,
       commitNodeTransaction,
       detachMindmapToRoot,
       editingNodeId,
+      moveMindmapSiblingToIndex,
       openNodeForEdit,
       previewNodeUpdates,
       readOnlyMode,
@@ -1477,13 +1617,14 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
               }
               isSearchHighlighted={searchHighlightNodeId === node.id}
               reparentDropSide={
-                mindmapDragFeedback?.targetId === node.id
+                mindmapDragFeedback?.mode === 'reparent' &&
+                mindmapDragFeedback.targetId === node.id
                   ? mindmapDragFeedback.targetSide
                   : null
               }
               isDetachingToRoot={
                 Boolean(
-                  mindmapDragFeedback?.willDetach &&
+                  mindmapDragFeedback?.mode === 'detach' &&
                     mindmapDragFeedback.draggedId === node.id,
                 )
               }
@@ -1500,6 +1641,34 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
             />
           ))}
         </div>
+
+        {/* Mindmap Sibling Reorder Insertion Line */}
+        {mindmapDragFeedback?.mode === 'reorder' && mindmapDragFeedback.reorderLine && (
+          <div
+            data-reorder-line="true"
+            className="pointer-events-none absolute flex items-center"
+            style={{
+              left: mindmapDragFeedback.reorderLine.x - 6,
+              top: mindmapDragFeedback.reorderLine.y - 5,
+              width: mindmapDragFeedback.reorderLine.width + 12,
+              height: 10,
+              zIndex: 2500,
+            }}
+          >
+            <span
+              className="h-2.5 w-2.5 shrink-0 rounded-full border-2 border-white shadow-sm"
+              style={{ backgroundColor: 'var(--ob-accent)' }}
+            />
+            <span
+              className="h-[3px] flex-1 rounded-full shadow-xs"
+              style={{ backgroundColor: 'var(--ob-accent)' }}
+            />
+            <span
+              className="h-2.5 w-2.5 shrink-0 rounded-full border-2 border-white shadow-sm"
+              style={{ backgroundColor: 'var(--ob-accent)' }}
+            />
+          </div>
+        )}
 
         {/* Live Collaborator Cursors */}
         <RemoteCursors />
