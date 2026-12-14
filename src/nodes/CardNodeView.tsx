@@ -33,6 +33,27 @@ interface CardNodeViewProps {
   theme: ThemeMode
 }
 
+function estimateCardAutoHeight(title: string, content: string, width: number): number {
+  const titleChars = Math.max(16, Math.floor((Math.max(200, width) - 56) / 7.8))
+  const titleLines = Math.max(1, Math.ceil((title.trim().length || 1) / titleChars))
+  const headerH = 22 + titleLines * 20
+
+  const charsPerLine = Math.max(20, Math.floor((Math.max(200, width) - 44) / 7.4))
+  const lines = content.split('\n')
+  let visualLines = 0
+  for (const raw of lines) {
+    const trimmed = raw.trim()
+    if (!trimmed) {
+      visualLines += 0.6
+      continue
+    }
+    const cleanLen = trimmed.replace(/^([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?/, '').length
+    visualLines += Math.max(1, Math.ceil(Math.max(1, cleanLen) / charsPerLine))
+    if (/^#{1,3}\s/.test(trimmed)) visualLines += 0.45
+  }
+  return Math.max(140, Math.min(640, Math.round(headerH + 34 + visualLines * 24)))
+}
+
 export const CardNodeView = memo(function CardNodeView({
   node,
   isEditing,
@@ -56,16 +77,18 @@ export const CardNodeView = memo(function CardNodeView({
   const saveDraftIfChanged = useCallback(() => {
     const { title, content } = draftRef.current
     if (title !== node.title || content !== node.content) {
+      const estimatedH = estimateCardAutoHeight(title, content, node.width)
+      const nextHeight = Math.max(node.height, estimatedH)
       updateNode(
         node.id,
         (curr) =>
           curr.type === 'card'
-            ? { ...curr, title, content }
+            ? { ...curr, title, content, height: nextHeight }
             : curr,
         'Karte bearbeiten',
       )
     }
-  }, [node.id, node.title, node.content, updateNode])
+  }, [node.id, node.title, node.content, node.width, node.height, updateNode])
 
   // Auto-save when clicking outside the card (isEditing flips true -> false)
   // and sync draft when entering edit mode (false -> true)
@@ -228,12 +251,12 @@ export const CardNodeView = memo(function CardNodeView({
           </>
         ) : (
           <>
-            <div className="flex min-w-0 flex-1 items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-start gap-2">
               <span
-                className="h-2 w-2 shrink-0 rounded-full"
+                className="mt-1.5 h-2 w-2 shrink-0 rounded-full"
                 style={{ backgroundColor: colors.accent }}
               />
-              <span className="truncate text-[13.5px] font-semibold tracking-tight text-(--ob-text)">
+              <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[13.5px] font-semibold leading-snug tracking-tight text-(--ob-text)">
                 {node.title || 'Ohne Titel'}
               </span>
             </div>

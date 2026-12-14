@@ -24,6 +24,8 @@ interface NodeFrameProps {
   isEditing: boolean
   isConnectHover: boolean
   isSearchHighlighted: boolean
+  reparentDropSide?: 'left' | 'right' | null
+  isDetachingToRoot?: boolean
   remotePeer: NodeRemotePeerBadge | null
   activeTool: ToolType
   theme: ThemeMode
@@ -58,6 +60,8 @@ export const NodeFrame = memo(function NodeFrame({
   isEditing,
   isConnectHover,
   isSearchHighlighted,
+  reparentDropSide,
+  isDetachingToRoot,
   remotePeer,
   activeTool,
   theme,
@@ -83,7 +87,11 @@ export const NodeFrame = memo(function NodeFrame({
         top: node.y,
         width: node.width,
         height: node.height,
-        zIndex: isSelected || isSearchHighlighted ? node.zIndex + 500 : node.zIndex + 10,
+        zIndex: reparentDropSide
+          ? node.zIndex + 560
+          : isSelected || isSearchHighlighted || isDetachingToRoot
+            ? node.zIndex + 500
+            : node.zIndex + 10,
         cursor:
           activeTool === 'pan'
             ? 'grab'
@@ -157,6 +165,45 @@ export const NodeFrame = memo(function NodeFrame({
             border: '2.5px solid #f59e0b',
           }}
         />
+      )}
+
+      {/* Mindmap Reparent Drop Target Ring & Badge */}
+      {reparentDropSide && node.type === 'mindmap' && (
+        <>
+          <div
+            data-reparent-target={node.id}
+            className="pointer-events-none absolute -inset-[5px] rounded-[16px]"
+            style={{
+              border: '2.5px solid #10b981',
+              backgroundColor: 'rgba(16, 185, 129, 0.10)',
+              boxShadow: '0 0 0 4px rgba(16, 185, 129, 0.18)',
+            }}
+          />
+          <div className="pointer-events-none absolute -top-7 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10.5px] font-semibold text-white shadow-md">
+            {node.parentId === null
+              ? reparentDropSide === 'left'
+                ? '← Links als Unterknoten anhängen'
+                : 'Rechts als Unterknoten anhängen →'
+              : '+ Als Unterknoten anhängen'}
+          </div>
+        </>
+      )}
+
+      {/* Mindmap Detach-to-Root Badge when dragged far onto empty canvas */}
+      {isDetachingToRoot && node.type === 'mindmap' && (
+        <>
+          <div
+            data-detach-root-indicator={node.id}
+            className="pointer-events-none absolute -inset-[4px] rounded-[16px]"
+            style={{
+              border: '2.5px dashed #6366f1',
+              boxShadow: '0 0 0 4px rgba(99, 102, 241, 0.16)',
+            }}
+          />
+          <div className="pointer-events-none absolute -top-7 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full bg-indigo-600 px-2.5 py-0.5 text-[10.5px] font-semibold text-white shadow-md">
+            Loslassen → Neuer Hauptknoten
+          </div>
+        </>
       )}
 
       {/* Selection & Connect Target Ring */}

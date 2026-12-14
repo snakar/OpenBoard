@@ -45,8 +45,53 @@ const COMPACT_BRANCH_HEIGHT = 46
 const MIN_NOTES_EDIT_WIDTH = 360
 const MIN_NOTES_EDIT_HEIGHT = 260
 
-function estimateNotesViewHeight(notes: string, width: number, isRoot: boolean): number {
-  const headerH = isRoot ? 46 : 40
+function estimateWrappedLines(text: string, charsPerLine: number): number {
+  const safeChars = Math.max(12, charsPerLine)
+  const paragraphs = text.split('\n')
+  let total = 0
+  for (const para of paragraphs) {
+    const trimmed = para.trim()
+    if (!trimmed) {
+      total += 0.6
+      continue
+    }
+    total += Math.max(1, Math.ceil(trimmed.length / safeChars))
+  }
+  return Math.max(1, total)
+}
+
+function estimateCompactMindmapSize(
+  text: string,
+  currentWidth: number,
+  isRoot: boolean,
+): { width: number; height: number } {
+  const minW = isRoot ? 200 : 168
+  const maxAutoW = isRoot ? 380 : 340
+  const charPx = isRoot ? 8.8 : 7.8
+  const padX = isRoot ? 44 : 52
+  const singleLineWidth = Math.round(text.length * charPx + padX)
+  const width = Math.max(
+    minW,
+    currentWidth > maxAutoW ? currentWidth : Math.min(maxAutoW, Math.max(currentWidth, singleLineWidth)),
+  )
+  const charsPerLine = Math.max(14, Math.floor((width - padX) / charPx))
+  const lines = estimateWrappedLines(text, charsPerLine)
+  const lineH = isRoot ? 22 : 20
+  const padY = isRoot ? 32 : 24
+  const baseH = isRoot ? COMPACT_ROOT_HEIGHT : COMPACT_BRANCH_HEIGHT
+  const height = Math.max(baseH, Math.min(280, Math.round(padY + lines * lineH)))
+  return { width, height }
+}
+
+function estimateNotesViewHeight(
+  title: string,
+  notes: string,
+  width: number,
+  isRoot: boolean,
+): number {
+  const titleChars = Math.max(16, Math.floor((Math.max(240, width) - 48) / 7.8))
+  const titleLines = estimateWrappedLines(title, titleChars)
+  const headerH = (isRoot ? 24 : 20) + titleLines * 20
   const charsPerLine = Math.max(22, Math.floor((Math.max(240, width) - 44) / 7.4))
   const lines = notes.split('\n')
   let visualLines = 0
@@ -60,7 +105,7 @@ function estimateNotesViewHeight(notes: string, width: number, isRoot: boolean):
     visualLines += Math.max(1, Math.ceil(Math.max(1, cleanLen) / charsPerLine))
     if (/^#{1,3}\s/.test(trimmed)) visualLines += 0.35
   }
-  return Math.max(118, Math.min(440, Math.round(headerH + 26 + visualLines * 24)))
+  return Math.max(124, Math.min(540, Math.round(headerH + 28 + visualLines * 24)))
 }
 
 export const MindmapNodeView = memo(function MindmapNodeView({
@@ -113,17 +158,14 @@ export const MindmapNodeView = memo(function MindmapNodeView({
     const cleanedTitle = draftRef.current.text.trim() || (isRoot ? 'Zentrales Thema' : 'Knoten')
     const cleanedNotes = draftRef.current.notes.trim()
     const prevNotes = (node.notes ?? '').trim()
-    const titleWidth = Math.max(
-      isRoot ? 200 : 168,
-      Math.min(420, Math.round(cleanedTitle.length * 8.6 + 74)),
-    )
+    const compactDims = estimateCompactMindmapSize(cleanedTitle, node.width, isRoot)
 
     if (!cleanedNotes) {
-      const targetHeight = isRoot ? COMPACT_ROOT_HEIGHT : COMPACT_BRANCH_HEIGHT
       if (
         cleanedTitle !== node.text ||
         prevNotes !== '' ||
-        node.height !== targetHeight
+        node.height !== compactDims.height ||
+        node.width !== compactDims.width
       ) {
         updateNode(
           node.id,
@@ -133,8 +175,8 @@ export const MindmapNodeView = memo(function MindmapNodeView({
                   ...curr,
                   text: cleanedTitle,
                   notes: undefined,
-                  width: prevNotes ? Math.max(titleWidth, Math.min(curr.width, 320)) : Math.max(titleWidth, curr.width),
-                  height: targetHeight,
+                  width: prevNotes ? compactDims.width : Math.max(compactDims.width, curr.width),
+                  height: compactDims.height,
                 }
               : curr,
           'Mindmap-Knoten bearbeiten',
@@ -143,8 +185,8 @@ export const MindmapNodeView = memo(function MindmapNodeView({
       return
     }
 
-    const nextWidth = Math.max(node.width, Math.min(420, Math.max(320, titleWidth)))
-    const estimatedHeight = estimateNotesViewHeight(cleanedNotes, nextWidth, isRoot)
+    const nextWidth = Math.max(node.width, Math.min(420, Math.max(320, compactDims.width)))
+    const estimatedHeight = estimateNotesViewHeight(cleanedTitle, cleanedNotes, nextWidth, isRoot)
     const nextHeight =
       node.height > MIN_NOTES_EDIT_HEIGHT
         ? Math.max(node.height, estimatedHeight)
@@ -268,11 +310,8 @@ export const MindmapNodeView = memo(function MindmapNodeView({
 
   const commitCompactTitle = () => {
     const cleaned = draftRef.current.text.trim() || (isRoot ? 'Zentrales Thema' : 'Knoten')
-    const estimatedWidth = Math.max(
-      isRoot ? 200 : 168,
-      Math.min(420, Math.round(cleaned.length * 8.6 + 74)),
-    )
-    if (cleaned !== node.text || estimatedWidth > node.width) {
+    const dims = estimateCompactMindmapSize(cleaned, node.width, isRoot)
+    if (cleaned !== node.text || dims.width !== node.width || dims.height !== node.height) {
       updateNode(
         node.id,
         (curr) =>
@@ -280,7 +319,8 @@ export const MindmapNodeView = memo(function MindmapNodeView({
             ? {
                 ...curr,
                 text: cleaned,
-                width: Math.max(curr.width, estimatedWidth),
+                width: Math.max(curr.width, dims.width),
+                height: dims.height,
               }
             : curr,
         'Mindmap-Knoten bearbeiten',
@@ -295,9 +335,19 @@ export const MindmapNodeView = memo(function MindmapNodeView({
 
   const handleCompactKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     e.stopPropagation()
-    if (e.key === 'Enter' && e.shiftKey) {
+    if (e.key === 'Enter' && (e.altKey || e.ctrlKey || e.metaKey)) {
       e.preventDefault()
       openNotesEditor(undefined, draftRef.current.text)
+      return
+    }
+    if (e.key === 'Enter' && e.shiftKey) {
+      e.preventDefault()
+      commitCompactTitle()
+      const siblingId = addMindmapSibling(node.id, 'above')
+      if (siblingId) {
+        selectNodes([siblingId])
+        setEditingNodeId(siblingId)
+      }
       return
     }
     if (e.key === 'Tab') {
@@ -311,7 +361,7 @@ export const MindmapNodeView = memo(function MindmapNodeView({
     } else if (e.key === 'Enter') {
       e.preventDefault()
       commitCompactTitle()
-      const siblingId = addMindmapSibling(node.id)
+      const siblingId = addMindmapSibling(node.id, 'below')
       if (siblingId) {
         selectNodes([siblingId])
         setEditingNodeId(siblingId)
@@ -522,7 +572,7 @@ export const MindmapNodeView = memo(function MindmapNodeView({
             ) : (
               <>
                 <span
-                  className={`min-w-0 flex-1 truncate select-none text-[13px] font-semibold ${
+                  className={`min-w-0 flex-1 whitespace-pre-wrap break-words select-none text-[13px] font-semibold leading-snug ${
                     isRoot ? 'text-center' : isLeftBranch ? 'text-right' : 'text-left'
                   }`}
                 >
@@ -787,18 +837,24 @@ export const MindmapNodeView = memo(function MindmapNodeView({
           }}
         />
       ) : (
-        <span
-          className={`flex-1 truncate select-none ${
-            isRoot ? 'text-center' : isLeftBranch ? 'text-right' : 'text-left'
-          }`}
-          style={{
-            fontSize: isRoot ? '0.94rem' : '0.84rem',
-            fontWeight: isRoot ? 650 : 500,
-            letterSpacing: isRoot ? '-0.01em' : '0',
-          }}
+        <div
+          ref={scrollRef}
+          onWheel={handleWheel}
+          className="ob-scroll flex max-h-full min-w-0 flex-1 items-center overflow-y-auto py-1.5"
         >
-          {node.text}
-        </span>
+          <span
+            className={`w-full whitespace-pre-wrap break-words leading-snug select-none ${
+              isRoot ? 'text-center' : isLeftBranch ? 'text-right' : 'text-left'
+            }`}
+            style={{
+              fontSize: isRoot ? '0.94rem' : '0.84rem',
+              fontWeight: isRoot ? 650 : 500,
+              letterSpacing: isRoot ? '-0.01em' : '0',
+            }}
+          >
+            {node.text}
+          </span>
+        </div>
       )}
 
       {/* Hover quick actions: Add Rich Text/List + Add Child (absolutely positioned so text never truncates) */}
@@ -819,7 +875,7 @@ export const MindmapNodeView = memo(function MindmapNodeView({
         >
           <button
             type="button"
-            title="Notiz / Text hinzufügen (Shift+Enter)"
+            title="Notiz / Aufzählung hinzufügen (Alt+Enter)"
             onClick={(e) => openNotesEditor(e)}
             className="flex h-5 w-5 items-center justify-center rounded-full transition-transform hover:scale-110"
             style={{

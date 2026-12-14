@@ -378,10 +378,21 @@ interface BoardStoreState {
   addCard: (pos: Point, opts?: Partial<Pick<CardNode, 'title' | 'content' | 'color' | 'width' | 'height'>>) => NodeId
   addMindmapRoot: (pos: Point, text?: string, color?: CardColor) => NodeId
   addMindmapChild: (parentId: NodeId) => NodeId | null
-  addMindmapSibling: (nodeId: NodeId) => NodeId | null
+  addMindmapSibling: (nodeId: NodeId, position?: 'below' | 'above') => NodeId | null
   toggleMindmapCollapse: (nodeId: NodeId) => void
   flipMindmapBranchSide: (nodeId: NodeId) => void
   reorderMindmapSibling: (nodeId: NodeId, direction: 'up' | 'down') => void
+  reparentMindmapNode: (
+    nodeId: NodeId,
+    newParentId: NodeId,
+    preferredSide?: MindmapNode['side'],
+    beforeOverrides?: Record<NodeId, BoardNode>,
+  ) => boolean
+  detachMindmapToRoot: (
+    nodeId: NodeId,
+    targetPos?: Point,
+    beforeOverrides?: Record<NodeId, BoardNode>,
+  ) => boolean
   convertMindmapToCard: (nodeId: NodeId) => NodeId | null
   relayoutMindmap: (rootId: NodeId, resetManual?: boolean) => void
   addImageNode: (
@@ -1143,12 +1154,12 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
       return childId
     },
 
-    addMindmapSibling: (nodeId) => {
+    addMindmapSibling: (nodeId, position = 'below') => {
       const doc = get().document
       const current = doc.nodes[nodeId]
       if (!current || current.type !== 'mindmap') return null
 
-      // If Enter is pressed on a root node, add a child instead
+      // If Enter / Shift+Enter is pressed on a root node, add a child instead
       if (!current.parentId) {
         return get().addMindmapChild(current.id)
       }
@@ -1156,21 +1167,25 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
       const parent = doc.nodes[current.parentId]
       if (!parent || parent.type !== 'mindmap') return null
 
-      const siblings = getMindmapChildren(doc.nodes, parent.id)
+      const allParentKids = getMindmapChildren(doc.nodes, parent.id)
+      const sameSideSiblings = allParentKids.filter((s) => s.side === current.side)
       const now = Date.now()
       const siblingId = createId('mindmap')
 
-      // Insert right after current node in sibling order
-      const currentIdx = siblings.findIndex((s) => s.id === current.id)
-      const nextSib = siblings[currentIdx + 1]
-      const newOrder = nextSib
-        ? (current.order + nextSib.order) / 2
-        : current.order + 1
+      const currentIdx = sameSideSiblings.findIndex((s) => s.id === current.id)
+      let newOrder: number
+      if (position === 'above') {
+        const prevSib = currentIdx > 0 ? sameSideSiblings[currentIdx - 1] : undefined
+        newOrder = prevSib ? (prevSib.order + current.order) / 2 : current.order - 1
+      } else {
+        const nextSib = currentIdx >= 0 ? sameSideSiblings[currentIdx + 1] : undefined
+        newOrder = nextSib ? (current.order + nextSib.order) / 2 : current.order + 1
+      }
 
       const branchColors: CardColor[] = ['sky', 'mint', 'sand', 'terracotta', 'lavender', 'rose']
       const siblingColor: CardColor =
         parent.parentId === null
-          ? branchColors[siblings.length % branchColors.length]
+          ? branchColors[allParentKids.length % branchColors.length]
           : current.color
 
       const newSibling: MindmapNode = {
@@ -1185,7 +1200,7 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
         side: current.side,
         isManuallyPositioned: false,
         x: current.x,
-        y: current.y + current.height + 20,
+        y: position === 'above' ? current.y - 44 - 20 : current.y + current.height + 20,
         width: 168,
         height: 44,
         zIndex: getMaxZIndex(doc.nodes) + 1,
@@ -1207,7 +1222,9 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
             ...layoutUpdates,
           },
         },
-        'Geschwisterknoten hinzufügen',
+        position === 'above'
+          ? 'Geschwisterknoten oben einfügen'
+          : 'Geschwisterknoten hinzufügen',
       )
       return siblingId
     },
@@ -1299,6 +1316,257 @@ export const useBoardStore = create<BoardStoreState>((set, get) => {
         { nodes: { ...orderUpdates, ...layoutUpdates } },
         direction === 'up' ? 'Knoten nach oben' : 'Knoten nach unten',
       )
+    },
+
+    reparentMindmapNode: (nodeId, newParentId, preferredSide, beforeOverrides) => {
+      const state = get()
+      const baseNodes: Record<NodeId, BoardNode> = beforeOverrides
+        ? { ...state.document.nodes, ...beforeOverrides }
+        : state.document.nodes
+
+      const node = baseNodes[nodeId]
+      const targetParent = baseNodes[newParentId]
+      if (
+        !node ||
+        node.type !== 'mindmap' ||
+        !targetParent ||
+        targetParent.type !== 'mindmap' ||
+        nodeId === newParentId
+      ) {
+        return false
+      }
+
+      const descendants = getMindmapDescendants(baseNodes, nodeId)
+      if (descendants.includes(newParentId)) {
+        // Prevent cyclic parent-child hierarchy
+        return false
+      }
+
+      const oldRootId = node.rootId
+      const newRootId = targetParent.rootId
+      const nextSide: MindmapNode['side'] =
+        targetParent.parentId === null
+          ? preferredSide ?? 'right'
+          : targetParent.side
+
+      if (node.parentId === newParentId && node.side === nextSide && !node.isManuallyPositioned) {
+        return false
+      }
+
+      const targetSiblings = getMindmapChildren(baseNodes, newParentId).filter(
+        (k) => k.id !== nodeId && k.side === nextSide,
+      )
+      const nextOrder =
+        targetSiblings.length > 0
+          ? Math.max(...targetSiblings.map((k) => k.order)) + 1
+          : 0
+
+      const branchColors: CardColor[] = ['sky', 'mint', 'sand', 'terracotta', 'lavender', 'rose']
+      const nextColor: CardColor =
+        node.parentId === null && node.color === 'default'
+          ? targetParent.parentId === null
+            ? branchColors[targetSiblings.length % branchColors.length]
+            : targetParent.color
+          : node.color
+
+      const now = Date.now()
+      const hasNotes = Boolean(node.notes?.trim())
+      const structuralUpdates: Record<NodeId, MindmapNode> = {
+        [nodeId]: {
+          ...node,
+          parentId: newParentId,
+          rootId: newRootId,
+          side: nextSide,
+          order: nextOrder,
+          color: nextColor,
+          height: !hasNotes && node.parentId === null && node.height === 58 ? 46 : node.height,
+          isManuallyPositioned: false,
+          updatedAt: now,
+        },
+      }
+
+      for (const descId of descendants) {
+        const desc = baseNodes[descId]
+        if (desc && desc.type === 'mindmap') {
+          structuralUpdates[descId] = {
+            ...desc,
+            rootId: newRootId,
+            side: nextSide,
+            isManuallyPositioned: false,
+            updatedAt: now,
+          }
+        }
+      }
+
+      // Ensure target parent is expanded locally so the moved node stays visible
+      useUIStore.getState().expandMindmapNode(newParentId)
+
+      const draftNodes: Record<NodeId, BoardNode> = {
+        ...baseNodes,
+        ...structuralUpdates,
+      }
+
+      const newTreeLayout = computeMindmapLayoutUpdates(draftNodes, newRootId, false)
+      const combinedAfter: Record<NodeId, BoardNode> = {
+        ...structuralUpdates,
+        ...newTreeLayout,
+      }
+
+      if (oldRootId !== newRootId && oldRootId !== nodeId && draftNodes[oldRootId]) {
+        const afterNewTree: Record<NodeId, BoardNode> = {
+          ...draftNodes,
+          ...newTreeLayout,
+        }
+        const oldTreeLayout = computeMindmapLayoutUpdates(afterNewTree, oldRootId, false)
+        Object.assign(combinedAfter, oldTreeLayout)
+      }
+
+      const undoNodes: Record<NodeId, BoardNode | null> = {}
+      const redoNodes: Record<NodeId, BoardNode> = {}
+      const touchedIds = new Set<NodeId>([
+        ...Object.keys(combinedAfter),
+        ...Object.keys(beforeOverrides ?? {}),
+      ])
+      for (const id of touchedIds) {
+        const prev = baseNodes[id]
+        const next = combinedAfter[id] ?? baseNodes[id]
+        if (prev && next) {
+          undoNodes[id] = prev
+          redoNodes[id] = next
+        }
+      }
+
+      const nextDoc: BoardDocument = {
+        ...state.document,
+        meta: { ...state.document.meta, updatedAt: now },
+        nodes: { ...baseNodes, ...redoNodes },
+      }
+
+      set({
+        document: nextDoc,
+        past: [
+          ...state.past.slice(-(MAX_HISTORY - 1)),
+          {
+            label: 'Knoten neu zuordnen',
+            undo: { nodes: undoNodes },
+            redo: { nodes: redoNodes },
+            timestamp: now,
+          },
+        ],
+        future: [],
+      })
+      broadcastDocumentPatch({ nodes: redoNodes })
+      triggerSave(nextDoc)
+      return true
+    },
+
+    detachMindmapToRoot: (nodeId, targetPos, beforeOverrides) => {
+      const state = get()
+      const baseNodes: Record<NodeId, BoardNode> = beforeOverrides
+        ? { ...state.document.nodes, ...beforeOverrides }
+        : state.document.nodes
+
+      const node = baseNodes[nodeId]
+      if (!node || node.type !== 'mindmap' || node.parentId === null) {
+        return false
+      }
+
+      const oldRootId = node.rootId
+      const descendants = getMindmapDescendants(baseNodes, nodeId)
+      const now = Date.now()
+      const hasNotes = Boolean(node.notes?.trim())
+
+      const nextX = targetPos ? Math.round(targetPos.x) : node.x
+      const nextY = targetPos ? Math.round(targetPos.y) : node.y
+
+      const promotedRoot: MindmapNode = {
+        ...node,
+        parentId: null,
+        rootId: node.id,
+        order: 0,
+        side: 'right',
+        isManuallyPositioned: false,
+        x: nextX,
+        y: nextY,
+        width: Math.max(node.width, 190),
+        height: hasNotes ? node.height : Math.max(node.height, 58),
+        updatedAt: now,
+      }
+
+      const structuralUpdates: Record<NodeId, MindmapNode> = {
+        [node.id]: promotedRoot,
+      }
+
+      for (const descId of descendants) {
+        const desc = baseNodes[descId]
+        if (desc && desc.type === 'mindmap') {
+          structuralUpdates[descId] = {
+            ...desc,
+            rootId: node.id,
+            side: 'right',
+            isManuallyPositioned: false,
+            updatedAt: now,
+          }
+        }
+      }
+
+      const draftNodes: Record<NodeId, BoardNode> = {
+        ...baseNodes,
+        ...structuralUpdates,
+      }
+
+      const newRootLayout = computeMindmapLayoutUpdates(draftNodes, node.id, false)
+      const combinedAfter: Record<NodeId, BoardNode> = {
+        ...structuralUpdates,
+        ...newRootLayout,
+      }
+
+      if (oldRootId && oldRootId !== node.id && draftNodes[oldRootId]) {
+        const afterNewRoot: Record<NodeId, BoardNode> = {
+          ...draftNodes,
+          ...newRootLayout,
+        }
+        const oldRootLayout = computeMindmapLayoutUpdates(afterNewRoot, oldRootId, false)
+        Object.assign(combinedAfter, oldRootLayout)
+      }
+
+      const undoNodes: Record<NodeId, BoardNode | null> = {}
+      const redoNodes: Record<NodeId, BoardNode> = {}
+      const touchedIds = new Set<NodeId>([
+        ...Object.keys(combinedAfter),
+        ...Object.keys(beforeOverrides ?? {}),
+      ])
+      for (const id of touchedIds) {
+        const prev = baseNodes[id]
+        const next = combinedAfter[id] ?? baseNodes[id]
+        if (prev && next) {
+          undoNodes[id] = prev
+          redoNodes[id] = next
+        }
+      }
+
+      const nextDoc: BoardDocument = {
+        ...state.document,
+        meta: { ...state.document.meta, updatedAt: now },
+        nodes: { ...baseNodes, ...redoNodes },
+      }
+
+      set({
+        document: nextDoc,
+        past: [
+          ...state.past.slice(-(MAX_HISTORY - 1)),
+          {
+            label: 'Als neuen Hauptknoten lösen',
+            undo: { nodes: undoNodes },
+            redo: { nodes: redoNodes },
+            timestamp: now,
+          },
+        ],
+        future: [],
+      })
+      broadcastDocumentPatch({ nodes: redoNodes })
+      triggerSave(nextDoc)
+      return true
     },
 
     convertMindmapToCard: (nodeId) => {

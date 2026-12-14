@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { UploadCloud } from 'lucide-react'
-import type { BoardNode, GroupId, NodeId, Point, Rect, ViewportState } from '../types/board'
+import type {
+  BoardNode,
+  GroupId,
+  MindmapNode,
+  MindmapSide,
+  NodeId,
+  Point,
+  Rect,
+  ViewportState,
+} from '../types/board'
 import { useBoardStore } from '../store/boardStore'
 import { useUIStore } from '../store/uiStore'
 import {
@@ -20,6 +29,101 @@ import { importMediaFiles } from '../utils/fileImport'
 import { downloadAssetFile } from '../utils/fileMeta'
 import { updateLocalPresence, useRealtimeStore } from '../services/realtimeService'
 
+interface MindmapDragFeedback {
+  draggedId: NodeId
+  targetId: NodeId | null
+  targetSide: MindmapSide
+  willDetach: boolean
+}
+
+function pointToRectDistance(px: number, py: number, rect: Rect): number {
+  const dx = Math.max(rect.x - px, 0, px - (rect.x + rect.width))
+  const dy = Math.max(rect.y - py, 0, py - (rect.y + rect.height))
+  return Math.hypot(dx, dy)
+}
+
+function computeMindmapDragFeedback(
+  draggedOrig: MindmapNode,
+  movedRect: Rect,
+  excludedIds: Set<NodeId>,
+  allNodes: Record<NodeId, BoardNode>,
+  hiddenIds: Set<NodeId>,
+  altKey: boolean,
+): MindmapDragFeedback | null {
+  const movedCx = movedRect.x + movedRect.width / 2
+  const movedCy = movedRect.y + movedRect.height / 2
+
+  const HIT_MARGIN = 18
+  let bestTarget: MindmapNode | null = null
+  let bestDist = Infinity
+
+  for (const candidate of Object.values(allNodes)) {
+    if (
+      candidate.type !== 'mindmap' ||
+      excludedIds.has(candidate.id) ||
+      hiddenIds.has(candidate.id)
+    ) {
+      continue
+    }
+    const expanded: Rect = {
+      x: candidate.x - HIT_MARGIN,
+      y: candidate.y - HIT_MARGIN,
+      width: candidate.width + HIT_MARGIN * 2,
+      height: candidate.height + HIT_MARGIN * 2,
+    }
+    if (rectsIntersect(movedRect, expanded)) {
+      const candCx = candidate.x + candidate.width / 2
+      const candCy = candidate.y + candidate.height / 2
+      const dist = Math.hypot(movedCx - candCx, movedCy - candCy)
+      if (dist < bestDist) {
+        bestDist = dist
+        bestTarget = candidate
+      }
+    }
+  }
+
+  if (bestTarget) {
+    const targetCx = bestTarget.x + bestTarget.width / 2
+    const targetSide: MindmapSide =
+      bestTarget.parentId === null
+        ? movedCx < targetCx
+          ? 'left'
+          : 'right'
+        : bestTarget.side
+    if (bestTarget.id === draggedOrig.parentId && targetSide === draggedOrig.side) {
+      return null
+    }
+    return {
+      draggedId: draggedOrig.id,
+      targetId: bestTarget.id,
+      targetSide,
+      willDetach: false,
+    }
+  }
+
+  if (draggedOrig.parentId !== null && !altKey) {
+    const parent = allNodes[draggedOrig.parentId]
+    const distFromStart = Math.hypot(
+      movedRect.x - draggedOrig.x,
+      movedRect.y - draggedOrig.y,
+    )
+    const distFromParent = parent
+      ? pointToRectDistance(movedCx, movedCy, parent)
+      : Infinity
+
+    if (distFromStart > 120 && distFromParent > 170) {
+      return {
+        draggedId: draggedOrig.id,
+        targetId: null,
+        targetSide: 'right',
+        willDetach: true,
+      }
+    }
+  }
+
+  return null
+}
+
 interface InfiniteCanvasProps {
   canvasContainerRef: React.RefObject<HTMLDivElement | null>
 }
@@ -31,6 +135,8 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
   const addEdge = useBoardStore((s) => s.addEdge)
   const previewNodeUpdates = useBoardStore((s) => s.previewNodeUpdates)
   const commitNodeTransaction = useBoardStore((s) => s.commitNodeTransaction)
+  const reparentMindmapNode = useBoardStore((s) => s.reparentMindmapNode)
+  const detachMindmapToRoot = useBoardStore((s) => s.detachMindmapToRoot)
 
   const viewport = useUIStore((s) => s.viewport)
   const setViewport = useUIStore((s) => s.setViewport)
@@ -61,10 +167,12 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
   const [marquee, setMarquee] = useState<Rect | null>(null)
   const [draftConnection, setDraftConnection] = useState<DraftConnection | null>(null)
   const [connectHoverNodeId, setConnectHoverNodeId] = useState<NodeId | null>(null)
+  const [mindmapDragFeedback, setMindmapDragFeedback] = useState<MindmapDragFeedback | null>(null)
   const [isFileDragOver, setIsFileDragOver] = useState(false)
   const [canvasSize, setCanvasSize] = useState({ width: 1200, height: 800 })
 
   const connectHoverRef = useRef<NodeId | null>(null)
+  const mindmapDragFeedbackRef = useRef<MindmapDragFeedback | null>(null)
   const handleConnectHoverChange = useCallback((nodeId: NodeId | null) => {
     connectHoverRef.current = nodeId
     setConnectHoverNodeId(nodeId)
@@ -418,18 +526,23 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
         selectNodes(dragSelection)
       }
 
-      // Include descendants for dragged mindmap roots or locally collapsed mindmap nodes
+      // Include descendants for dragged mindmap roots, collapsed branches, or single-dragged mindmap branches
       const localCollapsed = useUIStore.getState().collapsedMindmapIds
+      const isSingleMindmapDrag = dragSelection.length === 1 && node.type === 'mindmap'
       const idsToMove = new Set<NodeId>(dragSelection)
       for (const id of dragSelection) {
         const n = currentNodes[id]
-        if (n?.type === 'mindmap' && (n.parentId === null || Boolean(localCollapsed[n.id]))) {
+        if (
+          n?.type === 'mindmap' &&
+          (isSingleMindmapDrag || n.parentId === null || Boolean(localCollapsed[n.id]))
+        ) {
           for (const descId of getMindmapDescendants(currentNodes, id)) {
             idsToMove.add(descId)
           }
         }
       }
 
+      const hiddenForDrop = getHiddenMindmapNodeIds(currentNodes, localCollapsed)
       const startClientX = e.clientX
       const startClientY = e.clientY
       const beforeSnapshot: Record<NodeId, BoardNode> = {}
@@ -439,6 +552,20 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
 
       let latestUpdates: Record<NodeId, BoardNode> | null = null
       let didMove = false
+
+      const setFeedback = (next: MindmapDragFeedback | null) => {
+        const prev = mindmapDragFeedbackRef.current
+        if (
+          prev?.draggedId === next?.draggedId &&
+          prev?.targetId === next?.targetId &&
+          prev?.targetSide === next?.targetSide &&
+          prev?.willDetach === next?.willDetach
+        ) {
+          return
+        }
+        mindmapDragFeedbackRef.current = next
+        setMindmapDragFeedback(next)
+      }
 
       const onMove = (ev: MouseEvent) => {
         const dist = Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY)
@@ -482,12 +609,54 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
 
         latestUpdates = updates
         previewNodeUpdates(updates)
+
+        if (isSingleMindmapDrag && anchorBefore?.type === 'mindmap') {
+          const movedAnchor = updates[node.id]
+          if (movedAnchor) {
+            const fb = computeMindmapDragFeedback(
+              anchorBefore,
+              movedAnchor,
+              idsToMove,
+              currentNodes,
+              hiddenForDrop,
+              ev.altKey,
+            )
+            setFeedback(fb)
+          }
+        }
       }
 
       const onUp = () => {
         window.removeEventListener('mousemove', onMove)
         window.removeEventListener('mouseup', onUp)
+        const activeFeedback = mindmapDragFeedbackRef.current
+        setFeedback(null)
+
         if (didMove && latestUpdates) {
+          if (isSingleMindmapDrag && activeFeedback?.targetId) {
+            const ok = reparentMindmapNode(
+              node.id,
+              activeFeedback.targetId,
+              activeFeedback.targetSide,
+              beforeSnapshot,
+            )
+            if (ok) {
+              showToast('Als Unterknoten angehängt', 'success')
+              return
+            }
+          }
+          if (isSingleMindmapDrag && activeFeedback?.willDetach) {
+            const movedAnchor = latestUpdates[node.id]
+            const ok = detachMindmapToRoot(
+              node.id,
+              movedAnchor ? { x: movedAnchor.x, y: movedAnchor.y } : undefined,
+              beforeSnapshot,
+            )
+            if (ok) {
+              showToast('Als neuen Hauptknoten erstellt', 'success')
+              return
+            }
+          }
           commitNodeTransaction(beforeSnapshot, latestUpdates, 'Elemente verschieben')
         }
       }
@@ -498,12 +667,15 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
     [
       activeTool,
       commitNodeTransaction,
+      detachMindmapToRoot,
       editingNodeId,
       handleStartConnect,
       previewNodeUpdates,
       readOnlyMode,
+      reparentMindmapNode,
       selectNodes,
       setEditingNodeId,
+      showToast,
       spacePressed,
     ],
   )
@@ -894,16 +1066,21 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
       }
 
       const localCollapsed = useUIStore.getState().collapsedMindmapIds
+      const isSingleMindmapDrag = dragSelection.length === 1 && node.type === 'mindmap'
       const idsToMove = new Set<NodeId>(dragSelection)
       for (const id of dragSelection) {
         const n = currentNodes[id]
-        if (n?.type === 'mindmap' && (n.parentId === null || Boolean(localCollapsed[n.id]))) {
+        if (
+          n?.type === 'mindmap' &&
+          (isSingleMindmapDrag || n.parentId === null || Boolean(localCollapsed[n.id]))
+        ) {
           for (const descId of getMindmapDescendants(currentNodes, id)) {
             idsToMove.add(descId)
           }
         }
       }
 
+      const hiddenForDrop = getHiddenMindmapNodeIds(currentNodes, localCollapsed)
       const touchId = touch.identifier
       const startClientX = touch.clientX
       const startClientY = touch.clientY
@@ -915,6 +1092,20 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
       let latestUpdates: Record<NodeId, BoardNode> | null = null
       let didMove = false
 
+      const setFeedback = (next: MindmapDragFeedback | null) => {
+        const prev = mindmapDragFeedbackRef.current
+        if (
+          prev?.draggedId === next?.draggedId &&
+          prev?.targetId === next?.targetId &&
+          prev?.targetSide === next?.targetSide &&
+          prev?.willDetach === next?.willDetach
+        ) {
+          return
+        }
+        mindmapDragFeedbackRef.current = next
+        setMindmapDragFeedback(next)
+      }
+
       const cleanup = () => {
         window.removeEventListener('touchmove', onMove)
         window.removeEventListener('touchend', onEnd)
@@ -925,6 +1116,7 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
         // Abort 1-finger node drag if a second finger enters (switch to pinch)
         if (ev.touches.length > 1) {
           cleanup()
+          setFeedback(null)
           if (didMove && latestUpdates) {
             commitNodeTransaction(beforeSnapshot, latestUpdates, 'Elemente verschieben')
           }
@@ -977,11 +1169,53 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
 
         latestUpdates = updates
         previewNodeUpdates(updates)
+
+        if (isSingleMindmapDrag && anchorBefore?.type === 'mindmap') {
+          const movedAnchor = updates[node.id]
+          if (movedAnchor) {
+            const fb = computeMindmapDragFeedback(
+              anchorBefore,
+              movedAnchor,
+              idsToMove,
+              currentNodes,
+              hiddenForDrop,
+              false,
+            )
+            setFeedback(fb)
+          }
+        }
       }
 
       const onEnd = () => {
         cleanup()
+        const activeFeedback = mindmapDragFeedbackRef.current
+        setFeedback(null)
+
         if (didMove && latestUpdates) {
+          if (isSingleMindmapDrag && activeFeedback?.targetId) {
+            const ok = reparentMindmapNode(
+              node.id,
+              activeFeedback.targetId,
+              activeFeedback.targetSide,
+              beforeSnapshot,
+            )
+            if (ok) {
+              showToast('Als Unterknoten angehängt', 'success')
+              return
+            }
+          }
+          if (isSingleMindmapDrag && activeFeedback?.willDetach) {
+            const movedAnchor = latestUpdates[node.id]
+            const ok = detachMindmapToRoot(
+              node.id,
+              movedAnchor ? { x: movedAnchor.x, y: movedAnchor.y } : undefined,
+              beforeSnapshot,
+            )
+            if (ok) {
+              showToast('Als neuen Hauptknoten erstellt', 'success')
+              return
+            }
+          }
           commitNodeTransaction(beforeSnapshot, latestUpdates, 'Elemente verschieben')
         }
       }
@@ -993,12 +1227,15 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
     [
       activeTool,
       commitNodeTransaction,
+      detachMindmapToRoot,
       editingNodeId,
       openNodeForEdit,
       previewNodeUpdates,
       readOnlyMode,
+      reparentMindmapNode,
       selectNodes,
       setEditingNodeId,
+      showToast,
       spacePressed,
     ],
   )
@@ -1239,6 +1476,17 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
                 draftConnection?.sourceNodeId !== node.id
               }
               isSearchHighlighted={searchHighlightNodeId === node.id}
+              reparentDropSide={
+                mindmapDragFeedback?.targetId === node.id
+                  ? mindmapDragFeedback.targetSide
+                  : null
+              }
+              isDetachingToRoot={
+                Boolean(
+                  mindmapDragFeedback?.willDetach &&
+                    mindmapDragFeedback.draggedId === node.id,
+                )
+              }
               remotePeer={remotePeerByNodeId[node.id] ?? null}
               activeTool={activeTool}
               theme={theme}

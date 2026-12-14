@@ -22,6 +22,7 @@ import {
   Tag,
   Trash2,
   Ungroup,
+  Unlink2,
   Unlock,
 } from 'lucide-react'
 import type { BoardNode } from '../types/board'
@@ -47,6 +48,7 @@ export function PropertyBar() {
   const toggleMindmapCollapse = useBoardStore((s) => s.toggleMindmapCollapse)
   const flipMindmapBranchSide = useBoardStore((s) => s.flipMindmapBranchSide)
   const reorderMindmapSibling = useBoardStore((s) => s.reorderMindmapSibling)
+  const detachMindmapToRoot = useBoardStore((s) => s.detachMindmapToRoot)
   const convertMindmapToCard = useBoardStore((s) => s.convertMindmapToCard)
   const relayoutMindmap = useBoardStore((s) => s.relayoutMindmap)
 
@@ -221,7 +223,7 @@ export function PropertyBar() {
             className={`ob-btn h-7 px-2 text-xs ${
               singleNode.notes?.trim() ? 'ob-btn-active' : ''
             }`}
-            title="Mehr Text, Aufzählungen & Checklisten im Knoten bearbeiten (Shift+Enter)"
+            title="Mehr Text, Aufzählungen & Checklisten im Knoten bearbeiten (Alt+Enter)"
             onClick={() => {
               if (singleNode.width < 360 || singleNode.height < 260) {
                 updateNode(
@@ -262,7 +264,7 @@ export function PropertyBar() {
           <button
             type="button"
             className="ob-btn h-7 px-2 text-xs"
-            title="Geschwisterknoten hinzufügen (Enter)"
+            title="Geschwisterknoten hinzufügen (Enter darunter · Shift+Enter oben drüber)"
             onClick={() => {
               const id = addMindmapSibling(singleNode.id)
               if (id) {
@@ -325,6 +327,22 @@ export function PropertyBar() {
                 <ArrowDown className="h-3.5 w-3.5" />
               </button>
             </div>
+          )}
+          {singleNode.parentId !== null && (
+            <button
+              id="mindmap-detach-root-btn"
+              type="button"
+              className="ob-btn h-7 px-2 text-xs"
+              title="Ast lösen und als neuen eigenständigen Hauptknoten erstellen"
+              onClick={() => {
+                if (detachMindmapToRoot(singleNode.id)) {
+                  showToast('Als neuen Hauptknoten erstellt', 'success')
+                }
+              }}
+            >
+              <Unlink2 className="h-3.5 w-3.5" />
+              Als Hauptknoten
+            </button>
           )}
           <button
             id="mindmap-to-card-btn"

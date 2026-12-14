@@ -651,6 +651,15 @@ export default function App() {
           }
           if (e.key === 'Enter' && e.shiftKey) {
             e.preventDefault()
+            const sibId = board.addMindmapSibling(selected.id, 'above')
+            if (sibId) {
+              ui.selectNodes([sibId])
+              ui.setEditingNodeId(sibId)
+            }
+            return
+          }
+          if (e.key === 'Enter' && e.altKey) {
+            e.preventDefault()
             if (selected.width < 360 || selected.height < 260) {
               board.updateNode(
                 selected.id,
@@ -670,7 +679,7 @@ export default function App() {
           }
           if (e.key === 'Enter') {
             e.preventDefault()
-            const sibId = board.addMindmapSibling(selected.id)
+            const sibId = board.addMindmapSibling(selected.id, 'below')
             if (sibId) {
               ui.selectNodes([sibId])
               ui.setEditingNodeId(sibId)
