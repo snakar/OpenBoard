@@ -323,9 +323,51 @@ export function InfiniteCanvas({ canvasContainerRef }: InfiniteCanvasProps) {
     if (!el) return
 
     const onWheel = (e: WheelEvent) => {
+      const state = useUIStore.getState()
+
+      // Let native scrolling happen inside scrollable cards, editors, mindmap notes, and inline PDFs
+      // (React's onWheel runs at #root, after this native listener, so we must check here.)
+      if (!e.ctrlKey && !e.metaKey) {
+        const rawTarget = e.target as Node | null
+        let curr: HTMLElement | null =
+          rawTarget instanceof HTMLElement ? rawTarget : (rawTarget?.parentElement ?? null)
+
+        while (curr && curr !== el) {
+          const style = window.getComputedStyle(curr)
+          const overflowY = style.overflowY
+          const overflowX = style.overflowX
+          const hasScrollY =
+            (overflowY === 'auto' || overflowY === 'scroll') &&
+            curr.scrollHeight > curr.clientHeight + 1
+          const hasScrollX =
+            (overflowX === 'auto' || overflowX === 'scroll') &&
+            curr.scrollWidth > curr.clientWidth + 1
+
+          if (hasScrollY || hasScrollX) {
+            const canScrollDown =
+              e.deltaY > 0 && curr.scrollTop + curr.clientHeight < curr.scrollHeight - 1
+            const canScrollUp = e.deltaY < 0 && curr.scrollTop > 1
+            const canScrollRight =
+              e.deltaX > 0 && curr.scrollLeft + curr.clientWidth < curr.scrollWidth - 1
+            const canScrollLeft = e.deltaX < 0 && curr.scrollLeft > 1
+            const isInsideEditingNode = Boolean(
+              state.editingNodeId && curr.closest(`[data-node-id="${state.editingNodeId}"]`),
+            )
+
+            if (
+              (hasScrollY && (canScrollDown || canScrollUp)) ||
+              (hasScrollX && (canScrollRight || canScrollLeft)) ||
+              isInsideEditingNode
+            ) {
+              return
+            }
+          }
+          curr = curr.parentElement
+        }
+      }
+
       e.preventDefault()
       const rect = el.getBoundingClientRect()
-      const state = useUIStore.getState()
       if (state.followingClientId) state.setFollowingClientId(null)
 
       if (e.ctrlKey || e.metaKey) {

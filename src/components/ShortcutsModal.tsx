@@ -21,7 +21,7 @@ const SHORTCUT_GROUPS: Array<{
     title: 'Mindmap-Tastatursteuerung',
     items: [
       { keys: 'Tab', desc: 'Unterknoten (Child) erstellen' },
-      { keys: 'Enter', desc: 'Geschwisterknoten darunter erstellen' },
+      { keys: 'Enter', desc: 'Text übernehmen · 2× Enter: Geschwisterknoten darunter' },
       { keys: 'Shift + Enter', desc: 'Geschwisterknoten oben drüber erstellen' },
       { keys: 'Alt + Enter', desc: 'Mehr Text, Aufzählungen & Checklisten im Knoten' },
       { keys: 'Alt + ↑ / ↓', desc: 'Geschwisterknoten nach oben / unten umsortieren' },

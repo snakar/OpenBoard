@@ -387,11 +387,8 @@ export const MindmapNodeView = memo(function MindmapNodeView({
     } else if (e.key === 'Enter') {
       e.preventDefault()
       commitCompactTitle()
-      const siblingId = addMindmapSibling(node.id, 'below')
-      if (siblingId) {
-        selectNodes([siblingId])
-        setEditingNodeId(siblingId)
-      }
+      selectNodes([node.id])
+      setEditingNodeId(null)
     } else if (e.key === 'Escape') {
       e.preventDefault()
       cancelEditing()
@@ -542,11 +539,8 @@ export const MindmapNodeView = memo(function MindmapNodeView({
                     } else if (e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey) {
                       e.preventDefault()
                       saveNotesDraftIfNeeded()
-                      const siblingId = addMindmapSibling(node.id, 'below')
-                      if (siblingId) {
-                        selectNodes([siblingId])
-                        setEditingNodeId(siblingId)
-                      }
+                      selectNodes([node.id])
+                      setEditingNodeId(null)
                     }
                   }}
                   placeholder="Knoten-Überschrift"
@@ -764,7 +758,7 @@ export const MindmapNodeView = memo(function MindmapNodeView({
                     }
                   }}
                   placeholder="- Aufzählungspunkt&#10;- [ ] Checkliste&#10;**Fett** oder *Kursiv* …"
-                  className="ob-scroll min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-[12.5px] leading-relaxed text-(--ob-text) outline-none placeholder:text-(--ob-text-muted)"
+                  className="ob-scroll min-h-0 flex-1 resize-none overflow-y-auto bg-transparent p-3 font-mono text-[12.5px] leading-relaxed text-(--ob-text) outline-none placeholder:text-(--ob-text-muted)"
                 />
               </div>
             )

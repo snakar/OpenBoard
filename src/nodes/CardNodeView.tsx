@@ -383,7 +383,7 @@ export const CardNodeView = memo(function CardNodeView({
                 }
               }}
               placeholder="Markdown eingeben: **Fett**, *Kursiv*, - [ ] Checkliste, ## Überschrift…"
-              className="ob-scroll min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-[12.5px] leading-relaxed text-(--ob-text) outline-none placeholder:text-(--ob-text-muted)"
+              className="ob-scroll min-h-0 flex-1 resize-none overflow-y-auto bg-transparent p-3 font-mono text-[12.5px] leading-relaxed text-(--ob-text) outline-none placeholder:text-(--ob-text-muted)"
             />
           </div>
         )
